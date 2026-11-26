@@ -91,20 +91,8 @@ namespace AntennaReader.Services
         {
             const double UpscaleBelowRadius = 350.0; // outer radius (px) below this -> rerun on an enlarged image
 
-            // 1. three channels as calibrate._as_bgr (WPF decodes most PNGs as Bgr32 -> BGRA), darkness relative to the paper
-            using Mat imageBgr = new Mat();
-            if (image.Channels() == 4)
-            {
-                Cv2.CvtColor(image, imageBgr, ColorConversionCodes.BGRA2BGR);
-            }
-            else if (image.Channels() == 1)
-            {
-                Cv2.CvtColor(image, imageBgr, ColorConversionCodes.GRAY2BGR);
-            }
-            else
-            {
-                image.CopyTo(imageBgr);
-            }
+            // 1. three channels, darkness relative to the paper
+            using Mat imageBgr = NumericHelpers.AsBgr(image);
             using Mat gray = new Mat();
             Cv2.CvtColor(imageBgr, gray, ColorConversionCodes.BGR2GRAY);
             using Mat dark = Darkness(gray);

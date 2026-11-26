@@ -109,18 +109,19 @@ namespace AntennaReader.Models
         }
         #endregion
 
-        #region Helper Function (From Ring Labels)
+        #region Helper Function (From Outer Rings)
         /// <summary>
-        /// scale from the detected ring radii and the two labels printed on the outermost and innermost ring.
-        /// problems stays empty when labels and rings agree; the scale is returned anyway -> the user decides.
+        /// scale from the detected ring radii and the numbers printed on the outermost ring and on the next ring inward: those two are
+        /// almost always printed, while the innermost detected "ring" can be a fake at the spoke hub. the ring spacing gives the rest;
+        /// rings that do not fit are named in problems and ignored. problems stays empty when all rings fit; the scale is returned anyway
         /// </summary>
-        public static RadialScale FromRingLabels(IReadOnlyList<double> ringRadii, double outerLabel, double innerLabel, List<string> problems)
+        public static RadialScale FromOuterRings(IReadOnlyList<double> ringRadii, double outerLabel, double nextLabel, List<string> problems)
         {
-            // 1. rings outermost first, tolerance max(1 px, 0.4 % of the outer radius)
+            // 1. rings outermost first, at least two; tolerance max(1 px, 0.4 % of the outer radius)
             List<double> rings = ringRadii.OrderByDescending(r => r).ToList();
-            if (rings.Count == 0)
+            if (rings.Count < 2)
             {
-                throw new ArgumentException("no ring radii given");
+                throw new ArgumentException("at least two rings are needed");
             }
             foreach (double r in rings)
             {
@@ -129,87 +130,117 @@ namespace AntennaReader.Models
                     throw new ArgumentException("ring radii must be positive numbers");
                 }
             }
-            int count = rings.Count;
-            double rOuter = rings[0];
-            double rInner = rings[count - 1];
-            double tolerance = Math.Max(1.0, 0.004 * rOuter);
-            string hint = "; a ring may be missing or a label belongs to a different ring";
+            double r0 = rings[0];
+            double r1 = rings[1];
+            double tolerance = Math.Max(1.0, 0.004 * r0);
 
-            // 2. dB labels: same sign (or outer 0), growing towards the centre -> 0 and -18, 0 and 30, -1 and -20 (0 dB ring cut off)
-            if (outerLabel * innerLabel >= 0 && Math.Abs(innerLabel) > Math.Abs(outerLabel) && Math.Abs(innerLabel) > 1)
-            {
-                double outerDb = Math.Abs(outerLabel);
-                double innerDb = Math.Abs(innerLabel);
-                double depthDb = innerDb - outerDb; // between the outermost and the innermost detected ring
-                if (count == 1)
-                {
-                    problems.Add("only one ring was found, so the scale could not be checked against the rings");
-                    return new RadialScale(ScaleLaw.Field, rOuter);
-                }
-                double worstLinear = 0.0; // largest ring error if the rings are equidistant
-                double worstLog = 0.0;    // largest ring error if the rings sit at rOuter * 10^(-dB/20)
-                for (int i = 0; i < count; i++)
-                {
-                    double linearRadius = rOuter + (rInner - rOuter) * i / (count - 1);
-                    double ringDb = (i == count - 1) ? depthDb : Math.Round(-20.0 * Math.Log10(rings[i] / rOuter));
-                    double logRadius = rOuter * Math.Pow(10.0, -ringDb / 20.0);
-                    worstLinear = Math.Max(worstLinear, Math.Abs(rings[i] - linearRadius));
-                    worstLog = Math.Max(worstLog, Math.Abs(rings[i] - logRadius));
-                }
-                ScaleLaw law = (worstLinear <= worstLog) ? ScaleLaw.DbLinear : ScaleLaw.Field;
-                double innerDbMeasured = -20.0 * Math.Log10(rInner / rOuter);
-                if (Math.Min(worstLinear, worstLog) > tolerance)
-                {
-                    problems.Add($"the {count} rings do not fit the labels {outerLabel:g} and {innerLabel:g} (equidistant: " +
-                                 $"{worstLinear:F1} px off, logarithmic: {worstLog:F1} px off, tolerance {tolerance:F1} px){hint}");
-                }
-                else if (law == ScaleLaw.Field && Math.Abs(innerDbMeasured - depthDb) > 0.5)
-                {
-                    problems.Add($"the innermost ring lies {innerDbMeasured:F1} dB below the outermost, the labels say {depthDb:g} dB{hint}");
-                }
-                if (law == ScaleLaw.DbLinear)
-                {
-                    return new RadialScale(ScaleLaw.DbLinear, rOuter, rInner, outerDb, innerDb);
-                }
-                // field law reads 0 dB at ROuter -> with an outer label other than 0 that radius lies outside the outer ring
-                double rZero = rOuter * Math.Pow(10.0, outerDb / 20.0);
-                if (outerDb != 0)
-                {
-                    problems.Add($"the outer ring is labelled {outerLabel:g} dB, not 0; 0 dB was placed at {rZero:F1} px");
-                }
-                return new RadialScale(ScaleLaw.Field, rZero);
-            }
-
-            // 3. fractions of the maximum (1 and 0.1) or percent (100 and 10): radius proportional to the value
-            if (0 <= innerLabel && innerLabel < outerLabel && outerLabel <= 100)
+            // 2. fractions of the maximum (1 and 0.9) or percent (100 and 90): radius proportional to the value, equal steps
+            if (0 <= nextLabel && nextLabel < outerLabel && outerLabel <= 100)
             {
                 double divisor = (outerLabel <= 1) ? 1.0 : 100.0;
                 double fOuter = outerLabel / divisor;
-                double fInner = innerLabel / divisor;
-                if (count == 1)
+                double spacing = r0 * (outerLabel - nextLabel) / outerLabel; // px per ring that the labels promise
+                if (Math.Abs(r0 - r1 - spacing) > tolerance)
                 {
-                    problems.Add("only one ring was found, so the scale could not be checked against the rings");
+                    problems.Add($"the next ring is at {r1:F1} px, the labels put it at {r0 - spacing:F1} px; a label may belong to a different ring");
                 }
-                for (int i = 1; i < count; i++)
-                {
-                    double expected = rOuter * (fOuter + (fInner - fOuter) * i / (count - 1)) / fOuter;
-                    if (Math.Abs(rings[i] - expected) > tolerance)
-                    {
-                        problems.Add($"ring {i + 1} (counted from outside) is at {rings[i]:F1} px, expected {expected:F1} px{hint}");
-                        break;
-                    }
-                }
+                ReportOffGrid(rings, r => r0 - Math.Round((r0 - r) / spacing) * spacing, tolerance, problems);
                 if (Math.Abs(fOuter - 1.0) > 1e-9)
                 {
-                    problems.Add($"the outer ring is labelled {fOuter:g}, not 1; 0 dB was placed at {rOuter / fOuter:F1} px");
+                    problems.Add($"the outer ring is labelled {fOuter:g}, not 1; 0 dB was placed at {r0 / fOuter:F1} px");
                 }
-                return new RadialScale(ScaleLaw.Field, rOuter / fOuter);
+                return new RadialScale(ScaleLaw.Field, r0 / fOuter);
+            }
+
+            // 3. dB (0 and -1, 0 and 2, -1 and -2): equidistant rings or rings at rZero * 10^(-dB/20), whichever explains more rings
+            if (outerLabel * nextLabel >= 0 && Math.Abs(nextLabel) > Math.Abs(outerLabel))
+            {
+                double outerDb = Math.Abs(outerLabel);
+                double nextDb = Math.Abs(nextLabel);
+                double rZero = r0 * Math.Pow(10.0, outerDb / 20.0);
+                Func<double, double> logRing = r => rZero * Math.Pow(10.0, -Math.Round(-20.0 * Math.Log10(r / rZero)) / 20.0); // nearest whole-dB ring
+                (double rOuterFit, double spacing) = EquidistantLattice(rings, tolerance);
+                Func<double, double> linearRing = r => rOuterFit - Math.Round((rOuterFit - r) / spacing) * spacing;
+                bool logFitsNext = Math.Abs(rZero * Math.Pow(10.0, -nextDb / 20.0) - r1) <= tolerance;
+                int logFits = logFitsNext ? rings.Count(r => Math.Abs(r - logRing(r)) <= tolerance) : 0;
+                int linearFits = rings.Count(r => Math.Abs(r - linearRing(r)) <= tolerance);
+                if (logFits > linearFits)
+                {
+                    ReportOffGrid(rings, logRing, tolerance, problems);
+                    if (outerDb != 0)
+                    {
+                        problems.Add($"the outer ring is labelled {outerLabel:g} dB, not 0; 0 dB was placed at {rZero:F1} px");
+                    }
+                    return new RadialScale(ScaleLaw.Field, rZero);
+                }
+                ReportOffGrid(rings, linearRing, tolerance, problems);
+                return new RadialScale(ScaleLaw.DbLinear, rOuterFit, rOuterFit - spacing, outerDb, nextDb);
             }
 
             // 4. anything else: assume 0 dB at the outer ring, not checked against the rings
-            problems.Add($"the labels {outerLabel:g} and {innerLabel:g} are neither E/Emax values (such as 1 and 0.1) nor dB " +
-                         "values (such as 0 and -18); the scale assumes 0 dB at the outer ring and was not checked");
-            return new RadialScale(ScaleLaw.Field, rOuter);
+            problems.Add($"the labels {outerLabel:g} and {nextLabel:g} are neither E/Emax values (such as 1 and 0.9) nor dB values " +
+                         "(such as 0 and -1); the scale assumes 0 dB at the outer ring and was not checked");
+            return new RadialScale(ScaleLaw.Field, r0);
+        }
+        #endregion
+
+        #region Helper Function (Equidistant Lattice)
+        /// <summary>
+        /// outer radius and spacing of an equidistant grid, r(n) = rOuter - n * spacing, fitted by least squares to the rings on it.
+        /// start: the median gap between neighbouring rings, which a thick outer ring or a fake ring at the hub cannot pull;
+        /// then two fits, each over the rings within tolerance of the lattice so far
+        /// </summary>
+        private static (double ROuter, double Spacing) EquidistantLattice(List<double> rings, double tolerance)
+        {
+            double[] gaps = new double[rings.Count - 1];
+            for (int i = 1; i < rings.Count; i++)
+            {
+                gaps[i - 1] = rings[i - 1] - rings[i];
+            }
+            Array.Sort(gaps);
+            double spacing = gaps[gaps.Length / 2];
+            double rOuter = rings[0];
+            for (int pass = 1; pass <= 2; pass++)
+            {
+                // least-squares line r = rOuter - spacing * n through the rings on the current lattice
+                double count = 0.0, sumN = 0.0, sumR = 0.0, sumNN = 0.0, sumNR = 0.0;
+                foreach (double r in rings)
+                {
+                    double n = Math.Round((rOuter - r) / spacing);
+                    if (Math.Abs(r - (rOuter - n * spacing)) > tolerance) continue;
+                    count++;
+                    sumN += n;
+                    sumR += r;
+                    sumNN += n * n;
+                    sumNR += n * r;
+                }
+                double determinant = count * sumNN - sumN * sumN;
+                if (count < 2 || determinant <= 0) break;
+                spacing = (sumN * sumR - count * sumNR) / determinant;
+                rOuter = (sumR + spacing * sumN) / count;
+            }
+            return (rOuter, spacing);
+        }
+        #endregion
+
+        #region Helper Function (Report Off Grid)
+        /// <summary>
+        /// names the detected rings that are farther than tolerance from where the scale puts the nearest ring
+        /// (a spoke hub or a label can look like a ring)
+        /// </summary>
+        private static void ReportOffGrid(List<double> rings, Func<double, double> expectedRing, double tolerance, List<string> problems)
+        {
+            List<double> offGrid = rings.Skip(1).Where(r => Math.Abs(r - expectedRing(r)) > tolerance).ToList();
+            if (offGrid.Count == 0)
+            {
+                return;
+            }
+            problems.Add($"{offGrid.Count} of {rings.Count} detected rings do not fit and are ignored: " +
+                         string.Join(", ", offGrid.Select(r => $"{r:F1} px")));
+            if (2 * offGrid.Count > rings.Count)
+            {
+                problems.Add("most rings do not fit these numbers; a number may belong to a different ring");
+            }
         }
         #endregion
     }

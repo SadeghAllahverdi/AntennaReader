@@ -93,5 +93,18 @@ namespace AntennaReader.Models
             return (this.CentreX + this.AspectXOverY * radius * Math.Sin(angle), this.CentreY - radius * Math.Cos(angle));
         }
         #endregion
+
+        #region Helper Function (With Centre)
+        /// <summary>
+        /// the same grid about another centre, such as the ellipse after the user moved it; the lists are shared, not copied
+        /// </summary>
+        public GridCalibration WithCentre(double centreX, double centreY)
+        {
+            GridCalibration moved = (GridCalibration)this.MemberwiseClone();
+            moved.CentreX = centreX;
+            moved.CentreY = centreY;
+            return moved;
+        }
+        #endregion
     }
 }

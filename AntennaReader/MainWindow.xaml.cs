@@ -89,6 +89,8 @@ namespace AntennaReader
 
             CommandBindings.Add(new CommandBinding(OpenSettingsCommand, OpenSettings_Click));
             CommandBindings.Add(new CommandBinding(OpenPreferencesCommand, OpenPreferences_Click));
+
+            scalePanel.Applied += ScalePanel_Applied;
         }
         #endregion
 
@@ -133,12 +135,13 @@ namespace AntennaReader
 
         #region Helper Function -> Run Grid Detection
         /// <summary>
-        /// finds the polar grid of the new background image and puts the ellipse on its outermost ring.
-        /// the user can still move or resize it, then sets the scale and locks it as before.
+        /// finds the polar grid of the new background image, puts the ellipse on its outermost ring and opens the scale panel.
+        /// the user can still zoom, move or resize the ellipse while reading the ring numbers.
         /// </summary>
         private async void RunGridDetection()
         {
             BitmapImage detectedImage = drawingCanvas.BackgroundImage!;
+            scalePanel.Visibility = Visibility.Collapsed;
             Mouse.OverrideCursor = Cursors.Wait;
             try
             {
@@ -169,12 +172,8 @@ namespace AntennaReader
                 double radiusY = calibration.RingRadiiY[0];
                 drawingCanvas.SetDiagramBounds(new Point(centreX - radiusX, centreY - radiusY), new Point(centreX + radiusX, centreY + radiusY));
 
-                // the user reads the printed ring numbers -> scale; cancel keeps the manual workflow (Ctrl+M, Ctrl+L)
-                ScaleDialog dialog = new ScaleDialog(calibration) { Owner = this };
-                if (dialog.ShowDialog() == true && dialog.Scale != null)
-                {
-                    ApplyDetectedScale(calibration, dialog.Scale);
-                }
+                // the user reads the ring numbers (and picks the curve) in the panel; Apply -> ScalePanel_Applied, Close -> the manual workflow
+                scalePanel.Open(calibration);
             }
             catch (Exception ex)
             {
@@ -191,27 +190,41 @@ namespace AntennaReader
         }
         #endregion
 
+        #region Helper Function -> Scale Panel Applied
+        /// <summary>
+        /// the user accepted the scale (and the curve) in the scale panel
+        /// </summary>
+        private void ScalePanel_Applied()
+        {
+            if (scalePanel.Calibration != null && scalePanel.Scale != null)
+            {
+                ApplyDetectedScale(scalePanel.Calibration, scalePanel.Scale, scalePanel.CurveStrokeIndex);
+            }
+        }
+        #endregion
+
         #region Helper Function -> Apply Detected Scale
         /// <summary>
         /// confirmed scale -> ellipse on the 0 dB radius (outside the outermost ring when the 0 dB ring was cut off),
-        /// canvas setting, detected rings labelled with their dB values, diagram locked
+        /// canvas setting, detected rings labelled with their dB values, grid and curve kept for the tracer (Ctrl+H), diagram locked
         /// </summary>
-        private void ApplyDetectedScale(GridCalibration calibration, RadialScale scale)
+        private void ApplyDetectedScale(GridCalibration calibration, RadialScale scale, int curveStrokeIndex)
         {
-            // 1. ellipse: vertical radius = the scale's outer radius, horizontal radius with the x/y aspect of the rings
+            // 1. ellipse about its current centre (the user may have moved it while reading the numbers): vertical radius = the scale's
+            //    outer radius, horizontal radius with the x/y aspect of the rings
+            Point centre = drawingCanvas.DiagramCenter ?? new Point(calibration.CentreX + drawingCanvas.BackgroundDrawX, calibration.CentreY + drawingCanvas.BackgroundDrawY);
             double radiusY = scale.ROuter;
             double radiusX = radiusY * calibration.RingRadiiX[0] / calibration.RingRadiiY[0];
-            double centreX = calibration.CentreX + drawingCanvas.BackgroundDrawX;
-            double centreY = calibration.CentreY + drawingCanvas.BackgroundDrawY;
-            drawingCanvas.SetDiagramBounds(new Point(centreX - radiusX, centreY - radiusY), new Point(centreX + radiusX, centreY + radiusY));
+            drawingCanvas.SetDiagramBounds(new Point(centre.X - radiusX, centre.Y - radiusY), new Point(centre.X + radiusX, centre.Y + radiusY));
 
-            // 2. setting: log -> 0 dB at the ellipse; equal-distance -> OuterDb at the ellipse, linear to the dB value at the centre
+            // 2. setting: log -> 0 dB at the ellipse, down to MaxDb so that deep traced values are not clipped;
+            //    equal-distance -> OuterDb at the ellipse, linear to the dB value at the centre
             DrawingCanvasSetting setting = drawingCanvas.Setting.Clone();
             setting.IsLogScale = scale.Law == ScaleLaw.Field;
             if (setting.IsLogScale)
             {
                 setting.lowerBound = 0.0;
-                setting.upperBound = Math.Clamp(Math.Ceiling(scale.DbFromRadius(calibration.RingRadiiY[^1])), 30.0, RadialScale.MaxDb);
+                setting.upperBound = RadialScale.MaxDb;
             }
             else
             {
@@ -222,6 +235,10 @@ namespace AntennaReader
 
             // 3. detected rings labelled in dB -> the user sees at once whether they sit on the printed rings
             drawingCanvas.SetDetectedRings(calibration.RingRadiiY.Select(r => scale.DbFromRadius(r)).ToList());
+
+            // 4. grid and chosen curve for the tracer (Ctrl+H)
+            drawingCanvas.DetectedGrid = calibration;
+            drawingCanvas.CurveStrokeIndex = curveStrokeIndex;
             SetLocked(true);
         }
         #endregion
@@ -248,6 +265,7 @@ namespace AntennaReader
                 defaultResult: MessageBoxResult.No);
             if (result == MessageBoxResult.Yes)
             {
+                scalePanel.Visibility = Visibility.Collapsed;
                 drawingCanvas.DeleteBackgroundImage();
             }
         }
@@ -560,9 +578,9 @@ namespace AntennaReader
         #region Helper Function -> Perform Curve Extraction (SP or Fourier)
         /// <summary>
         /// Calls the Service to automatically extract the antenna curve
-        /// from the locked bounding box using the IP+MBTA algorithm.
+        /// from the locked bounding box using the IP+MBTA algorithm, or the curve tracer on a detected grid.
         /// </summary>
-        private void PerformCurveExtraction(Func<DrawingCanvas, bool, Dictionary<int, double>> extractionAlgorithm, bool isDebug)
+        private async void PerformCurveExtraction(Func<DrawingCanvas, bool, Dictionary<int, double>> extractionAlgorithm, bool isDebug)
         {
             // check if diagram has bg image
             if (!drawingCanvas.HasBackgroundImage)
@@ -586,11 +604,18 @@ namespace AntennaReader
                 return;
             }
 
-            // call service to extract 
+            // call service to extract: tracing a curve takes up to a second -> off the UI thread
+            BitmapImage extractedImage = drawingCanvas.BackgroundImage!;
+            Mouse.OverrideCursor = Cursors.Wait;
             try
             {
-                Dictionary<int, double> extractedData = extractionAlgorithm(drawingCanvas, isDebug);
+                Dictionary<int, double> extractedData = await Task.Run(() => extractionAlgorithm(drawingCanvas, isDebug));
 
+                // another image was opened meanwhile -> the curve belongs to the old one
+                if (drawingCanvas.BackgroundImage != extractedImage)
+                {
+                    return;
+                }
                 if (extractedData != null && extractedData.Count > 0)
                 {
                     drawingCanvas.SetMeasurements(extractedData);
@@ -620,6 +645,10 @@ namespace AntennaReader
                     caption: "Extraction Error",
                     button: MessageBoxButton.OK,
                     icon: MessageBoxImage.Error);
+            }
+            finally
+            {
+                Mouse.OverrideCursor = null;
             }
         }
         #endregion

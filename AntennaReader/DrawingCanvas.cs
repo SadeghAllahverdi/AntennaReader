@@ -122,6 +122,8 @@ namespace AntennaReader
         private InterpolationMode _interpolationMode = InterpolationMode.Monotone;
         private Dictionary<int, double> _interpolatedMeasurements = new Dictionary<int, double>();
         private List<double> _detectedRingsDb = new List<double>(); // dB of the detected grid rings; empty -> the setting's contours are drawn
+        public GridCalibration? DetectedGrid { get; set; }          // grid found on the background image and confirmed with a scale; null -> none
+        public int CurveStrokeIndex { get; set; } = -1;             // colour stroke of DetectedGrid that Ctrl+H traces; -1 -> none
         public InterpolationMode InterpolationMode
         {
             get
@@ -939,6 +941,8 @@ namespace AntennaReader
 
             this._backgroundImage = normalized;
             this._detectedRingsDb.Clear();
+            this.DetectedGrid = null;
+            this.CurveStrokeIndex = -1;
             InvalidateVisual();
         }
         #endregion
@@ -1076,6 +1080,10 @@ namespace AntennaReader
             this._moveEndPoint = null;
             this.measurements.Clear();
             this._resizeDirection = "";
+            // the detected grid belonged to the deleted ellipse -> a hand-drawn one uses the old extraction
+            this._detectedRingsDb.Clear();
+            this.DetectedGrid = null;
+            this.CurveStrokeIndex = -1;
             // update visuals
 
             this.InvalidateVisual();
