@@ -595,11 +595,13 @@ namespace AntennaReader
             if (!Setting.IsLogScale)
             {
                 //: for eqo distance mode: lower bound at edge of the diagram, upper bound at center. scale linear
-                double range = Setting.upperBound - Setting.lowerBound;
-                return Math.Clamp(Setting.lowerBound + (1.0 - normalizedDistance) * range, Setting.lowerBound, Setting.upperBound);
+                if (Setting.upperBound <= Setting.lowerBound) return Setting.lowerBound;
+                double db = RadialScale.FromSetting(Setting, 1.0).DbFromRadius(normalizedDistance);
+                return Math.Clamp(db, Setting.lowerBound, Setting.upperBound);
             }
             // for log: 0 dB at edge, upperbound at center. scale logarithmic
-            return Math.Clamp(-20.0 * Math.Log10(Math.Max(normalizedDistance, 1e-6)), 0.0, Setting.upperBound);
+            double logDb = RadialScale.FromSetting(Setting, 1.0).DbFromRadius(Math.Max(normalizedDistance, 1e-6));
+            return Math.Clamp(logDb, 0.0, Setting.upperBound);
         }
         #endregion
 
@@ -609,14 +611,13 @@ namespace AntennaReader
             // for eqo dist mode: convert db to normalized distance linearly
             if (!Setting.IsLogScale)
             {
-                double range = Setting.upperBound - Setting.lowerBound;
-                if (range <= 0) return 1.0;
+                if (Setting.upperBound <= Setting.lowerBound) return 1.0;
                 db = Math.Clamp(db, Setting.lowerBound, Setting.upperBound);
-                return Math.Clamp(1.0 - (db - Setting.lowerBound) / range, 0.0, 1.0);
+                return Math.Clamp(RadialScale.FromSetting(Setting, 1.0).RadiusFromDb(db), 0.0, 1.0);
             }
             // for log: convert db to normalized distance logarithmically
             db = Math.Clamp(db, 0.0, Setting.upperBound);
-            return Math.Pow(10.0, -db / 20.0);
+            return RadialScale.FromSetting(Setting, 1.0).RadiusFromDb(db);
         }
         #endregion
 

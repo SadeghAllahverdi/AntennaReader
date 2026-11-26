@@ -29,20 +29,7 @@ namespace AntennaReader.Services
             }
 
             // read image and apply background rotation if needed
-            using Mat sourceImage = BitmapSourceConverter.ToMat(canvas.BackgroundImage!);
-            System.Diagnostics.Debug.WriteLine($"source image: channels: {sourceImage.Channels()}, type: {sourceImage.Type()}, depth: {sourceImage.Depth()}");
-            Mat workingImage = new Mat();
-
-            if (Math.Abs(canvas.BackgroundRotation) > 0.1)
-            {
-                Point2f centerPt = new Point2f(sourceImage.Width / 2f, sourceImage.Height / 2f);
-                using Mat rotMatrix = Cv2.GetRotationMatrix2D(centerPt, -canvas.BackgroundRotation, 1.0);
-                Cv2.WarpAffine(sourceImage, workingImage, rotMatrix, sourceImage.Size());
-            }
-            else
-            {
-                sourceImage.CopyTo(workingImage);
-            }
+            Mat workingImage = ReadBackgroundImage(canvas);
             // debug output
             if (enableDebugOutput)
             {
@@ -137,5 +124,29 @@ namespace AntennaReader.Services
                 PolarImage = polarImage
             };
         }
+
+        #region Helper Function (Read Background Image)
+        /// <summary>
+        /// background image of the canvas as an 8-bit colour Mat (BGRA for a Bgr32 bitmap), rotated the way the canvas draws it. the caller disposes it.
+        /// </summary>
+        public static Mat ReadBackgroundImage(DrawingCanvas canvas)
+        {
+            using Mat sourceImage = BitmapSourceConverter.ToMat(canvas.BackgroundImage!);
+            System.Diagnostics.Debug.WriteLine($"source image: channels: {sourceImage.Channels()}, type: {sourceImage.Type()}, depth: {sourceImage.Depth()}");
+            Mat workingImage = new Mat();
+
+            if (Math.Abs(canvas.BackgroundRotation) > 0.1)
+            {
+                Point2f centerPt = new Point2f(sourceImage.Width / 2f, sourceImage.Height / 2f);
+                using Mat rotMatrix = Cv2.GetRotationMatrix2D(centerPt, -canvas.BackgroundRotation, 1.0);
+                Cv2.WarpAffine(sourceImage, workingImage, rotMatrix, sourceImage.Size());
+            }
+            else
+            {
+                sourceImage.CopyTo(workingImage);
+            }
+            return workingImage;
+        }
+        #endregion
     }
 }

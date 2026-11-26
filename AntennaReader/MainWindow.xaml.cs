@@ -115,6 +115,7 @@ namespace AntennaReader
                 {
                     drawingCanvas.SetBackgroundImage(filePath);
                     _currentImagePath = filePath;
+                    RunGridDetection();
                 }
                 catch (Exception ex)
                 {
@@ -126,6 +127,74 @@ namespace AntennaReader
                         icon: MessageBoxImage.Error
                         );
                 }
+            }
+        }
+        #endregion
+
+        #region Helper Function -> Run Grid Detection
+        /// <summary>
+        /// finds the polar grid of the new background image and puts the ellipse on its outermost ring.
+        /// the user can still move or resize it, then sets the scale and locks it as before.
+        /// </summary>
+        private async void RunGridDetection()
+        {
+            BitmapImage detectedImage = drawingCanvas.BackgroundImage!;
+            Mouse.OverrideCursor = Cursors.Wait;
+            try
+            {
+                // a few seconds on a 300 DPI page -> off the UI thread
+                GridCalibration calibration;
+                using (OpenCvSharp.Mat image = ImageProcessingPipeline.ReadBackgroundImage(drawingCanvas))
+                {
+                    calibration = await Task.Run(() => GridDetectionService.DetectGrid(image));
+                }
+                // another image was opened meanwhile -> its own detection places the ellipse
+                if (drawingCanvas.BackgroundImage != detectedImage)
+                {
+                    return;
+                }
+                if (!calibration.Found)
+                {
+                    MessageBox.Show(
+                        messageBoxText: "No polar grid found. Draw the ellipse by hand as before.",
+                        caption: "Grid Detection",
+                        button: MessageBoxButton.OK,
+                        icon: MessageBoxImage.Information);
+                    return;
+                }
+                // ellipse on the outer ring: image pixels + where the canvas draws the image (set by its render during the detection)
+                double centreX = calibration.CentreX + drawingCanvas.BackgroundDrawX;
+                double centreY = calibration.CentreY + drawingCanvas.BackgroundDrawY;
+                double radiusX = calibration.RingRadiiX[0];
+                double radiusY = calibration.RingRadiiY[0];
+                drawingCanvas.SetDiagramBounds(new Point(centreX - radiusX, centreY - radiusY), new Point(centreX + radiusX, centreY + radiusY));
+
+                // only the warnings that change what the user should check
+                List<string> outerRingWarnings = calibration.Warnings
+                    .Where(w => w.StartsWith(GridDetectionService.WarnCutOff, StringComparison.Ordinal) ||
+                                w.StartsWith(GridDetectionService.WarnRingMissing, StringComparison.Ordinal))
+                    .ToList();
+                if (outerRingWarnings.Count > 0)
+                {
+                    MessageBox.Show(
+                        messageBoxText: "The ellipse was put on the outermost ring that was found. Please check it before you lock it (Ctrl+L):\n\n" +
+                                        string.Join("\n", outerRingWarnings),
+                        caption: "Grid Detection",
+                        button: MessageBoxButton.OK,
+                        icon: MessageBoxImage.Warning);
+                }
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(
+                    messageBoxText: $"Grid detection failed: {ex.Message}\nDraw the ellipse by hand as before.",
+                    caption: "Grid Detection Error",
+                    button: MessageBoxButton.OK,
+                    icon: MessageBoxImage.Error);
+            }
+            finally
+            {
+                Mouse.OverrideCursor = null;
             }
         }
         #endregion
