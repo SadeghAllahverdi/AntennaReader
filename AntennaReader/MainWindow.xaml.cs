@@ -169,19 +169,11 @@ namespace AntennaReader
                 double radiusY = calibration.RingRadiiY[0];
                 drawingCanvas.SetDiagramBounds(new Point(centreX - radiusX, centreY - radiusY), new Point(centreX + radiusX, centreY + radiusY));
 
-                // only the warnings that change what the user should check
-                List<string> outerRingWarnings = calibration.Warnings
-                    .Where(w => w.StartsWith(GridDetectionService.WarnCutOff, StringComparison.Ordinal) ||
-                                w.StartsWith(GridDetectionService.WarnRingMissing, StringComparison.Ordinal))
-                    .ToList();
-                if (outerRingWarnings.Count > 0)
+                // the user reads the printed ring numbers -> scale; cancel keeps the manual workflow (Ctrl+M, Ctrl+L)
+                ScaleDialog dialog = new ScaleDialog(calibration) { Owner = this };
+                if (dialog.ShowDialog() == true && dialog.Scale != null)
                 {
-                    MessageBox.Show(
-                        messageBoxText: "The ellipse was put on the outermost ring that was found. Please check it before you lock it (Ctrl+L):\n\n" +
-                                        string.Join("\n", outerRingWarnings),
-                        caption: "Grid Detection",
-                        button: MessageBoxButton.OK,
-                        icon: MessageBoxImage.Warning);
+                    ApplyDetectedScale(calibration, dialog.Scale);
                 }
             }
             catch (Exception ex)
@@ -196,6 +188,41 @@ namespace AntennaReader
             {
                 Mouse.OverrideCursor = null;
             }
+        }
+        #endregion
+
+        #region Helper Function -> Apply Detected Scale
+        /// <summary>
+        /// confirmed scale -> ellipse on the 0 dB radius (outside the outermost ring when the 0 dB ring was cut off),
+        /// canvas setting, detected rings labelled with their dB values, diagram locked
+        /// </summary>
+        private void ApplyDetectedScale(GridCalibration calibration, RadialScale scale)
+        {
+            // 1. ellipse: vertical radius = the scale's outer radius, horizontal radius with the x/y aspect of the rings
+            double radiusY = scale.ROuter;
+            double radiusX = radiusY * calibration.RingRadiiX[0] / calibration.RingRadiiY[0];
+            double centreX = calibration.CentreX + drawingCanvas.BackgroundDrawX;
+            double centreY = calibration.CentreY + drawingCanvas.BackgroundDrawY;
+            drawingCanvas.SetDiagramBounds(new Point(centreX - radiusX, centreY - radiusY), new Point(centreX + radiusX, centreY + radiusY));
+
+            // 2. setting: log -> 0 dB at the ellipse; equal-distance -> OuterDb at the ellipse, linear to the dB value at the centre
+            DrawingCanvasSetting setting = drawingCanvas.Setting.Clone();
+            setting.IsLogScale = scale.Law == ScaleLaw.Field;
+            if (setting.IsLogScale)
+            {
+                setting.lowerBound = 0.0;
+                setting.upperBound = Math.Clamp(Math.Ceiling(scale.DbFromRadius(calibration.RingRadiiY[^1])), 30.0, RadialScale.MaxDb);
+            }
+            else
+            {
+                setting.lowerBound = scale.OuterDb;
+                setting.upperBound = scale.DbFromRadius(0.0);
+            }
+            drawingCanvas.ApplySetting(setting);
+
+            // 3. detected rings labelled in dB -> the user sees at once whether they sit on the printed rings
+            drawingCanvas.SetDetectedRings(calibration.RingRadiiY.Select(r => scale.DbFromRadius(r)).ToList());
+            SetLocked(true);
         }
         #endregion
 
@@ -491,12 +518,21 @@ namespace AntennaReader
             {
                 return;
             }
-            drawingCanvas.IsLocked = !drawingCanvas.IsLocked;
+            SetLocked(!drawingCanvas.IsLocked);
+        }
+        #endregion
+
+        #region Helper Function -> Set Locked
+        /// <summary>
+        /// locks or unlocks the diagram and updates the lock button and the status text
+        /// </summary>
+        private void SetLocked(bool locked)
+        {
+            drawingCanvas.IsLocked = locked;
             drawingCanvas.Focus();
-            // update lock button header ...
-            LockButton.Header = drawingCanvas.IsLocked ? "Unlock (Ctrl + L)" : "Lock (Ctrl + L)";
-            LockStatusText.Foreground = drawingCanvas.IsLocked ? Brushes.DarkRed : Brushes.Green;
-            LockStatusText.Text = drawingCanvas.IsLocked ? "Locked" : "Unlocked";
+            LockButton.Header = locked ? "Unlock (Ctrl + L)" : "Lock (Ctrl + L)";
+            LockStatusText.Foreground = locked ? Brushes.DarkRed : Brushes.Green;
+            LockStatusText.Text = locked ? "Locked" : "Unlocked";
         }
         #endregion
 

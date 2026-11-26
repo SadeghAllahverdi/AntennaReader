@@ -1,0 +1,39 @@
+﻿<Window x:Class="AntennaReader.ScaleDialog"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Diagram Scale" ResizeMode="NoResize"
+        SizeToContent="WidthAndHeight" WindowStartupLocation="CenterOwner">
+
+    <Grid Margin="16">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="Auto"/>
+            <ColumnDefinition Width="300"/>
+        </Grid.ColumnDefinitions>
+
+        <TextBlock Grid.Row="0" Grid.ColumnSpan="2" Text="Which numbers are printed on the outermost and the innermost ring?" FontWeight="SemiBold" Margin="0,0,0,8"/>
+        <TextBlock Grid.Row="1" Grid.ColumnSpan="2" x:Name="HintText" Style="{StaticResource HintText}" TextWrapping="Wrap" MaxWidth="420" Margin="0,0,0,8"/>
+        <TextBlock Grid.Row="2" Grid.ColumnSpan="2" x:Name="WarningText" Foreground="DarkRed" TextWrapping="Wrap" MaxWidth="420" Margin="0,0,0,8" Visibility="Collapsed"/>
+
+        <TextBlock Grid.Row="3" Grid.Column="0" Text="Outermost ring:" Style="{StaticResource FormLabel}"/>
+        <TextBox Grid.Row="3" Grid.Column="1" x:Name="OuterBox" Style="{StaticResource StandardInput}" TextChanged="RingLabels_TextChanged" ToolTip="for example 0, 1 or 100"/>
+
+        <TextBlock Grid.Row="4" Grid.Column="0" Text="Innermost ring:" Style="{StaticResource FormLabel}"/>
+        <TextBox Grid.Row="4" Grid.Column="1" x:Name="InnerBox" Style="{StaticResource StandardInput}" TextChanged="RingLabels_TextChanged" ToolTip="for example -18, 30 or 0.1"/>
+
+        <TextBlock Grid.Row="5" Grid.ColumnSpan="2" x:Name="CheckText" TextWrapping="Wrap" MaxWidth="420" Margin="0,4,0,0"/>
+
+        <StackPanel Grid.Row="6" Grid.ColumnSpan="2" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,8,0,0">
+            <Button Content="Cancel" IsCancel="True" Style="{StaticResource StandardBtn}"/>
+            <Button Content="OK" IsDefault="True" IsEnabled="False" x:Name="OkButton" Click="Ok_Click" Style="{StaticResource StandardBtn}"/>
+        </StackPanel>
+    </Grid>
+</Window>

@@ -121,6 +121,7 @@ namespace AntennaReader
         public Dictionary<int, (double, Point)> measurements = new Dictionary<int, (double, Point)>(); // dictionary to store measurements
         private InterpolationMode _interpolationMode = InterpolationMode.Monotone;
         private Dictionary<int, double> _interpolatedMeasurements = new Dictionary<int, double>();
+        private List<double> _detectedRingsDb = new List<double>(); // dB of the detected grid rings; empty -> the setting's contours are drawn
         public InterpolationMode InterpolationMode
         {
             get
@@ -516,8 +517,8 @@ namespace AntennaReader
                 // draw label
                 dc.DrawText(text, new Point(tx - text.Width / 2, ty - text.Height / 2));
             }
-            // draw contour lines and labels from drawing canvas setting
-            foreach (double cr in Setting.GetContours())
+            // draw contour lines and labels: the detected grid rings if the scale came from them, else from drawing canvas setting
+            foreach (double cr in (this._detectedRingsDb.Count > 0) ? this._detectedRingsDb : Setting.GetContours())
             {
                 // calculate rx and ry based on contour value
                 double r = this.DistanceFromDb(cr);
@@ -529,7 +530,7 @@ namespace AntennaReader
                 dc.DrawGeometry(null, new Pen(Brushes.LightGray, 1), contourEllipse);
                 // label
                 FormattedText text = new FormattedText(
-                    $"{cr}dB",
+                    $"{cr:0.#}dB",
                     CultureInfo.CurrentCulture,
                     FlowDirection.LeftToRight,
                     new Typeface("Arial"),
@@ -628,6 +629,7 @@ namespace AntennaReader
         public void ApplySetting(DrawingCanvasSetting setting)
         {
             this.Setting = setting;
+            this._detectedRingsDb.Clear(); // a new scale -> the old ring labels no longer apply
             this._UpdateMeasurements();
             this.InvalidateVisual();
         }
@@ -936,6 +938,18 @@ namespace AntennaReader
             normalized.Freeze();
 
             this._backgroundImage = normalized;
+            this._detectedRingsDb.Clear();
+            InvalidateVisual();
+        }
+        #endregion
+
+        #region Helper Function (Set Detected Rings)
+        /// <summary>
+        /// dB values of the detected grid rings: drawn and labelled instead of the setting's contours until the next setting or image
+        /// </summary>
+        public void SetDetectedRings(List<double> ringsDb)
+        {
+            this._detectedRingsDb = ringsDb;
             InvalidateVisual();
         }
         #endregion
