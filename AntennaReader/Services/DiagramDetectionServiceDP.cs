@@ -13,12 +13,6 @@ namespace AntennaReader.Services
     {
         public static Dictionary<int, double> ExtractCurve(DrawingCanvas canvas, bool enableDebugOutput = false)
         {
-            // a detected grid with a chosen colour curve -> the curve tracer; otherwise the shortest path below
-            if (canvas.DetectedGrid != null && canvas.CurveStrokeIndex >= 0)
-            {
-                return TraceDetectedCurve(canvas, enableDebugOutput);
-            }
-
             // get preprcessed data
             CostMapData data = ImageProcessingPipeline.GenerateCostMap(canvas, enableDebugOutput);
 
@@ -163,39 +157,19 @@ namespace AntennaReader.Services
             return finalMeasurements;
         }
 
-        #region Helper Function (Trace Detected Curve)
+        #region Helper Function (Write Traced Curve)
         /// <summary>
-        /// the chosen colour curve of the detected grid, traced about the ellipse's current centre (a nudge by the user counts):
-        /// 360 dB values, key = whole compass degree of the grid. the canvas scale reads the radii, because ApplyDetectedScale
-        /// put the ellipse's vertical radius on the confirmed 0 dB radius
+        /// debug output of the curve tracer (Ctrl+Alt+H on a detected grid): the dense curve as red dots on the image
         /// </summary>
-        private static Dictionary<int, double> TraceDetectedCurve(DrawingCanvas canvas, bool enableDebugOutput)
+        public static void WriteTracedCurve(Mat image, GridCalibration calibration, TraceResult trace)
         {
-            // 1. trace on the image as the canvas draws it, about the ellipse centre in image pixels
-            Point centre = canvas.DiagramCenter!.Value;
-            GridCalibration calibration = canvas.DetectedGrid!.WithCentre(centre.X - canvas.BackgroundDrawX, centre.Y - canvas.BackgroundDrawY);
-            using Mat image = ImageProcessingPipeline.ReadBackgroundImage(canvas);
-            TraceResult trace = CurveTracerService.TraceCurve(image, calibration, canvas.CurveStrokeIndex);
-
-            // 2. debug output: the dense curve on the image
-            if (enableDebugOutput)
+            using Mat traced = image.Clone();
+            for (int j = 0; j < trace.RadiiDense.Length; j++)
             {
-                using Mat traced = image.Clone();
-                for (int j = 0; j < trace.RadiiDense.Length; j++)
-                {
-                    (double x, double y) = calibration.ToImagePoint(j * 360.0 / trace.RadiiDense.Length, trace.RadiiDense[j]);
-                    Cv2.Circle(traced, new OpenCvSharp.Point((int)x, (int)y), 1, new Scalar(0, 0, 255, 255), -1);
-                }
-                Cv2.ImWrite(Path.Combine(AppPaths.DebugFolder, "traced_curve.png"), traced);
+                (double x, double y) = calibration.ToImagePoint(j * 360.0 / trace.RadiiDense.Length, trace.RadiiDense[j]);
+                Cv2.Circle(traced, new OpenCvSharp.Point((int)x, (int)y), 1, new Scalar(0, 0, 255, 255), -1);
             }
-
-            // 3. radius -> dB through the canvas scale, radius 1.0 = the ellipse's vertical radius
-            Dictionary<int, double> measurements = new Dictionary<int, double>();
-            for (int degree = 0; degree < 360; degree++)
-            {
-                measurements[degree] = canvas.DbFromDistance(trace.RadiiPerDegree[degree] / canvas.DiagramRadiusY);
-            }
-            return measurements;
+            Cv2.ImWrite(Path.Combine(AppPaths.DebugFolder, "traced_curve.png"), traced);
         }
         #endregion
 

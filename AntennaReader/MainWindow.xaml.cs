@@ -91,6 +91,7 @@ namespace AntennaReader
             CommandBindings.Add(new CommandBinding(OpenPreferencesCommand, OpenPreferences_Click));
 
             scalePanel.Applied += ScalePanel_Applied;
+            drawingCanvas.AnchorClicked += DrawingCanvas_AnchorClicked;
         }
         #endregion
 
@@ -115,6 +116,11 @@ namespace AntennaReader
                 string filePath = openFileDialog.FileName;
                 try
                 {
+                    // a new image starts a new diagram: nothing of the previous image (ellipse, points, rotation, position, lock) carries over
+                    drawingCanvas.DeleteBackgroundImage();
+                    drawingCanvas.DeleteDiagram();
+                    SetLocked(false);
+                    _lastUsedAlgorithm = null;
                     drawingCanvas.SetBackgroundImage(filePath);
                     _currentImagePath = filePath;
                     RunGridDetection();
@@ -237,8 +243,7 @@ namespace AntennaReader
             drawingCanvas.SetDetectedRings(calibration.RingRadiiY.Select(r => scale.DbFromRadius(r)).ToList());
 
             // 4. grid and chosen curve for the tracer (Ctrl+H)
-            drawingCanvas.DetectedGrid = calibration;
-            drawingCanvas.CurveStrokeIndex = curveStrokeIndex;
+            drawingCanvas.SetDetectedCurve(calibration, curveStrokeIndex);
             SetLocked(true);
         }
         #endregion
@@ -557,12 +562,12 @@ namespace AntennaReader
         #region Click -> Auto Extract Curves (SP & Fourier)
         private void AutoExtractCurveSP_Click(object sender, RoutedEventArgs e)
         {
-            PerformCurveExtraction(DiagramDetectionServiceDP.ExtractCurve, false);
+            ExtractCurveSP(false);
         }
 
         private void AutoExtractCurveSPDebug_Click(object sender, RoutedEventArgs e)
         {
-            PerformCurveExtraction(DiagramDetectionServiceDP.ExtractCurve, true);
+            ExtractCurveSP(true);
         }
         private void AutoExtractCurveFourier_Click(object sender, RoutedEventArgs e)
         {
@@ -575,12 +580,107 @@ namespace AntennaReader
         }
         #endregion
 
+        #region Helper Function -> Extract Curve SP
+        /// <summary>
+        /// Ctrl+H: on a locked detected grid with a chosen colour curve the curve tracer through the anchors, else the shortest path
+        /// </summary>
+        private void ExtractCurveSP(bool isDebug)
+        {
+            if (drawingCanvas.CurveCalibration() != null && drawingCanvas.CurveStrokeIndex >= 0 && drawingCanvas.IsLocked)
+            {
+                TraceDetectedCurve(drawingCanvas.Anchors, isDebug);
+                return;
+            }
+            PerformCurveExtraction(DiagramDetectionServiceDP.ExtractCurve, isDebug);
+        }
+        #endregion
+
+        #region Helper Function -> Drawing Canvas Anchor Clicked
+        /// <summary>
+        /// a click on the locked diagram of a traced curve: traced again through the anchors and the new one
+        /// </summary>
+        private void DrawingCanvas_AnchorClicked((double AzimuthDeg, double RadiusPx) anchor)
+        {
+            TraceDetectedCurve(new List<(double AzimuthDeg, double RadiusPx)>(drawingCanvas.Anchors) { anchor }, false);
+        }
+        #endregion
+
+        #region Helper Function -> Trace Detected Curve
+        /// <summary>
+        /// traces the chosen colour curve of the detected grid through the anchors. the canvas is read here on the UI thread; the cost
+        /// map (made once per image, curve and ellipse centre, then kept on the canvas) and the path are computed off it; the 360 values
+        /// and the enforced anchors are set here again, as one undo state
+        /// </summary>
+        private async void TraceDetectedCurve(IReadOnlyList<(double AzimuthDeg, double RadiusPx)> anchors, bool isDebug)
+        {
+            // 1. inputs: the grid about the ellipse's current centre, and the kept cost map unless it was made about another centre
+            IReadOnlyList<(double AzimuthDeg, double RadiusPx)> anchorsBefore = drawingCanvas.Anchors;
+            GridCalibration calibration = drawingCanvas.CurveCalibration()!;
+            int curveStrokeIndex = drawingCanvas.CurveStrokeIndex;
+            TracePreparation? kept = drawingCanvas.CurvePreparation;
+            if (kept != null && (kept.Calibration.CentreX != calibration.CentreX || kept.Calibration.CentreY != calibration.CentreY))
+            {
+                kept = null;
+            }
+
+            Mouse.OverrideCursor = Cursors.Wait;
+            drawingCanvas.IsHitTestVisible = false; // no further anchor until this one is traced
+            try
+            {
+                // 2. off the UI thread: the cost map if none is kept (up to a few seconds), then the path; the image only when needed
+                using OpenCvSharp.Mat? image = (kept == null || isDebug) ? ImageProcessingPipeline.ReadBackgroundImage(drawingCanvas) : null;
+                TracePreparation preparation = kept ?? await Task.Run(() => CurveTracerService.PrepareTrace(image!, calibration, curveStrokeIndex));
+                TraceResult trace = await Task.Run(() => CurveTracerService.TraceCurve(preparation, anchors));
+                if (isDebug)
+                {
+                    DiagramDetectionServiceDP.WriteTracedCurve(image!, calibration, trace);
+                }
+
+                // 3. an undo, a deletion, another image or another curve meanwhile replaced the canvas's anchors -> the result is stale
+                if (!ReferenceEquals(drawingCanvas.Anchors, anchorsBefore))
+                {
+                    return;
+                }
+
+                // 4. radius -> dB through the canvas scale, radius 1.0 = the ellipse's vertical radius (ApplyDetectedScale put it on 0 dB)
+                Dictionary<int, double> measurements = new Dictionary<int, double>();
+                for (int degree = 0; degree < 360; degree++)
+                {
+                    measurements[degree] = drawingCanvas.DbFromDistance(trace.RadiiPerDegree[degree] / drawingCanvas.DiagramRadiusY);
+                }
+                drawingCanvas.SetTracedCurve(measurements, trace.Anchors, preparation);
+                _lastUsedAlgorithm = null; // live tuning would replace the traced curve with the old algorithm's
+                if (isDebug)
+                {
+                    MessageBox.Show(
+                        messageBoxText: "Debug images successfully dumped to your debug folder!",
+                        caption: "Debug Mode",
+                        button: MessageBoxButton.OK,
+                        icon: MessageBoxImage.Information);
+                }
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(
+                    messageBoxText: $"Error tracing curve: {ex.Message}",
+                    caption: "Trace Error",
+                    button: MessageBoxButton.OK,
+                    icon: MessageBoxImage.Error);
+            }
+            finally
+            {
+                drawingCanvas.IsHitTestVisible = true;
+                Mouse.OverrideCursor = null;
+            }
+        }
+        #endregion
+
         #region Helper Function -> Perform Curve Extraction (SP or Fourier)
         /// <summary>
         /// Calls the Service to automatically extract the antenna curve
-        /// from the locked bounding box using the IP+MBTA algorithm, or the curve tracer on a detected grid.
+        /// from the locked bounding box using the IP+MBTA algorithm.
         /// </summary>
-        private async void PerformCurveExtraction(Func<DrawingCanvas, bool, Dictionary<int, double>> extractionAlgorithm, bool isDebug)
+        private void PerformCurveExtraction(Func<DrawingCanvas, bool, Dictionary<int, double>> extractionAlgorithm, bool isDebug)
         {
             // check if diagram has bg image
             if (!drawingCanvas.HasBackgroundImage)
@@ -604,18 +704,11 @@ namespace AntennaReader
                 return;
             }
 
-            // call service to extract: tracing a curve takes up to a second -> off the UI thread
-            BitmapImage extractedImage = drawingCanvas.BackgroundImage!;
-            Mouse.OverrideCursor = Cursors.Wait;
+            // call service to extract 
             try
             {
-                Dictionary<int, double> extractedData = await Task.Run(() => extractionAlgorithm(drawingCanvas, isDebug));
+                Dictionary<int, double> extractedData = extractionAlgorithm(drawingCanvas, isDebug);
 
-                // another image was opened meanwhile -> the curve belongs to the old one
-                if (drawingCanvas.BackgroundImage != extractedImage)
-                {
-                    return;
-                }
                 if (extractedData != null && extractedData.Count > 0)
                 {
                     drawingCanvas.SetMeasurements(extractedData);
@@ -645,10 +738,6 @@ namespace AntennaReader
                     caption: "Extraction Error",
                     button: MessageBoxButton.OK,
                     icon: MessageBoxImage.Error);
-            }
-            finally
-            {
-                Mouse.OverrideCursor = null;
             }
         }
         #endregion

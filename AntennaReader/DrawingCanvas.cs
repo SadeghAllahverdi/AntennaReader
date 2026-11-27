@@ -122,8 +122,11 @@ namespace AntennaReader
         private InterpolationMode _interpolationMode = InterpolationMode.Monotone;
         private Dictionary<int, double> _interpolatedMeasurements = new Dictionary<int, double>();
         private List<double> _detectedRingsDb = new List<double>(); // dB of the detected grid rings; empty -> the setting's contours are drawn
-        public GridCalibration? DetectedGrid { get; set; }          // grid found on the background image and confirmed with a scale; null -> none
-        public int CurveStrokeIndex { get; set; } = -1;             // colour stroke of DetectedGrid that Ctrl+H traces; -1 -> none
+        public GridCalibration? DetectedGrid { get; private set; }      // grid found on the background image and confirmed with a scale; null -> none
+        public int CurveStrokeIndex { get; private set; } = -1;         // colour stroke of DetectedGrid that Ctrl+H traces; -1 -> none
+        public TracePreparation? CurvePreparation { get; private set; } // cost map of the traced curve, kept for the next anchor; null -> not traced
+        public IReadOnlyList<(double AzimuthDeg, double RadiusPx)> Anchors { get; private set; } = new List<(double AzimuthDeg, double RadiusPx)>(); // replaced, never changed
+        public event Action<(double AzimuthDeg, double RadiusPx)>? AnchorClicked; // a click on the locked diagram of a traced curve
         public InterpolationMode InterpolationMode
         {
             get
@@ -236,9 +239,14 @@ namespace AntennaReader
             Point p = e.GetPosition(this); // get absolute position of the mouse
             Point pos = this._GetPositions(p); // recalculate position based on current origin and zoom factor
             // determine the correct operation
-            // 1. if diagram is locked -> measure angle, dbValue and position
+            // 1. if diagram is locked -> measure angle, dbValue and position; on a traced curve the click is an anchor, MainWindow traces again
             if (this._isLocked)
             {
+                if (this.CurvePreparation != null)
+                {
+                    this.AnchorClicked?.Invoke(this.CurveCalibration()!.ToPlotPolar(pos.X - this._bgDrawX, pos.Y - this._bgDrawY));
+                    return;
+                }
                 (int closestAngle, double dbValue, Point point)? result = this.MeasurePoint(pos);
                 if (result != null) // if measurement is valid -> store it and update visuals
                 {
@@ -585,6 +593,18 @@ namespace AntennaReader
                 }
             }
 
+            // draw the anchors of the traced curve on top: small thin yellow rings, visible but quiet
+            GridCalibration? curveCalibration = this.CurveCalibration();
+            if (curveCalibration != null)
+            {
+                Pen anchorPen = new Pen(Brushes.Yellow, 0.6);
+                foreach ((double azimuthDeg, double radiusPx) in this.Anchors)
+                {
+                    (double x, double y) = curveCalibration.ToImagePoint(azimuthDeg, radiusPx);
+                    dc.DrawEllipse(null, anchorPen, new Point(x + this._bgDrawX, y + this._bgDrawY), 2.0, 2.0);
+                }
+            }
+
             // remove all transforms
             dc.Pop();
             dc.Pop();
@@ -707,6 +727,7 @@ namespace AntennaReader
                 this._startPoint,
                 this._endPoint,
                 this.measurements,
+                this.Anchors,
                 this._isLocked,
                 this.Setting
             );
@@ -735,6 +756,7 @@ namespace AntennaReader
                this._startPoint,
                this._endPoint,
                this.measurements,
+               this.Anchors,
                this._isLocked,
                this.Setting
             );
@@ -746,6 +768,7 @@ namespace AntennaReader
             this._startPoint = prevState.StartPoint;
             this._endPoint = prevState.EndPoint;
             this.measurements = new Dictionary<int, (double, Point)>(prevState.Measurements);
+            this.Anchors = new List<(double AzimuthDeg, double RadiusPx)>(prevState.Anchors);
             this._isLocked = prevState.IsLocked;
             this.Setting = prevState.Setting.Clone();
             this._UpdateMeasurements();
@@ -773,6 +796,7 @@ namespace AntennaReader
                this._startPoint,
                this._endPoint,
                this.measurements,
+               this.Anchors,
                this._isLocked,
                this.Setting
             );
@@ -783,6 +807,7 @@ namespace AntennaReader
             this._startPoint = nextState.StartPoint;
             this._endPoint = nextState.EndPoint;
             this.measurements = new Dictionary<int, (double, Point)>(nextState.Measurements);
+            this.Anchors = new List<(double AzimuthDeg, double RadiusPx)>(nextState.Anchors);
             this._isLocked = nextState.IsLocked;
             this.Setting = nextState.Setting.Clone();
             this._UpdateMeasurements();
@@ -941,9 +966,7 @@ namespace AntennaReader
 
             this._backgroundImage = normalized;
             this._detectedRingsDb.Clear();
-            this.DetectedGrid = null;
-            this.CurveStrokeIndex = -1;
-            InvalidateVisual();
+            this.SetDetectedCurve(null, -1);
         }
         #endregion
 
@@ -955,6 +978,49 @@ namespace AntennaReader
         {
             this._detectedRingsDb = ringsDb;
             InvalidateVisual();
+        }
+        #endregion
+
+        #region Helper Function (Set Detected Curve)
+        /// <summary>
+        /// detected grid and the colour stroke of it that Ctrl+H traces (null, -1 -> none); the cost map and the anchors of the old curve are dropped
+        /// </summary>
+        public void SetDetectedCurve(GridCalibration? grid, int curveStrokeIndex)
+        {
+            this.DetectedGrid = grid;
+            this.CurveStrokeIndex = curveStrokeIndex;
+            this.CurvePreparation = null;
+            this.Anchors = new List<(double AzimuthDeg, double RadiusPx)>();
+            InvalidateVisual();
+        }
+        #endregion
+
+        #region Helper Function (Curve Calibration)
+        /// <summary>
+        /// the detected grid about the ellipse's current centre in image pixels (a nudge by the user counts); null -> no grid or no ellipse
+        /// </summary>
+        public GridCalibration? CurveCalibration()
+        {
+            if (this.DetectedGrid == null || this.DiagramCenter == null)
+            {
+                return null;
+            }
+            Point centre = this.DiagramCenter.Value;
+            return this.DetectedGrid.WithCentre(centre.X - this._bgDrawX, centre.Y - this._bgDrawY);
+        }
+        #endregion
+
+        #region Helper Function (Set Traced Curve)
+        /// <summary>
+        /// the 360 traced dB values, the anchors the tracer enforced and its cost map for the next anchor, as one undo state
+        /// </summary>
+        public void SetTracedCurve(Dictionary<int, double> angleDb, IReadOnlyList<(double AzimuthDeg, double RadiusPx)> anchors, TracePreparation preparation)
+        {
+            // 1. values first: SetMeasurements saves the undo state with the previous anchors
+            this.SetMeasurements(angleDb);
+            // 2. anchors and cost map
+            this.Anchors = new List<(double AzimuthDeg, double RadiusPx)>(anchors);
+            this.CurvePreparation = preparation;
         }
         #endregion
 
@@ -1079,11 +1145,11 @@ namespace AntennaReader
             this._moveStartPoint = null;
             this._moveEndPoint = null;
             this.measurements.Clear();
+            this._interpolatedMeasurements.Clear(); // else the old curve is drawn again on the next ellipse
             this._resizeDirection = "";
             // the detected grid belonged to the deleted ellipse -> a hand-drawn one uses the old extraction
             this._detectedRingsDb.Clear();
-            this.DetectedGrid = null;
-            this.CurveStrokeIndex = -1;
+            this.SetDetectedCurve(null, -1);
             // update visuals
 
             this.InvalidateVisual();
@@ -1101,6 +1167,8 @@ namespace AntennaReader
             this._backgroundRotation = 0.0;
             this._bgDrawX = 0.0;
             this._bgDrawY = 0.0;
+            // the traced curve belonged to the image
+            this.SetDetectedCurve(null, -1);
             // update visuals
             InvalidateVisual();
         }
@@ -1113,9 +1181,10 @@ namespace AntennaReader
         public void DeleteMeasurements()
         {
             this._SaveState(); // save state
-            // reset measurements
+            // reset measurements and anchors
             this.measurements.Clear();
             this._interpolatedMeasurements.Clear();
+            this.Anchors = new List<(double AzimuthDeg, double RadiusPx)>();
             // update visuals
             InvalidateVisual();
         }

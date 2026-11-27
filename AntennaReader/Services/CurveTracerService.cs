@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Collections.Generic;
 using System.Runtime.InteropServices;
 using AntennaReader.Models;
 using OpenCvSharp;
@@ -7,7 +8,7 @@ namespace AntennaReader.Services
 {
     /// <summary>
     /// Traces the closed pattern curve of one coloured stroke of a polar plot: cost map, closed-path dynamic programme, sub-pixel radius.
-    /// Port of the colour-candidate path of engine/antenna_engine/trace.py (trace_curve without anchors, null tips and checks). Frames:
+    /// Port of the colour-candidate path of engine/antenna_engine/trace.py (trace_curve without null tips and checks). Frames:
     /// - straightened: the grid's x/y aspect and rotation removed, centre kept; distance = plot radius in original px, angle = azimuth;
     /// - working: the straightened frame enlarged k times, a square of 2 * half px around the centre, made by one warp;
     /// - polar: column j = azimuth j / 10 deg, row r = radius r working px, stored column by column [j * rows + r].
@@ -16,7 +17,8 @@ namespace AntennaReader.Services
     public static class CurveTracerService
     {
         #region Attributes
-        private const int ColumnCount = 3600; // polar columns of 0.1 deg
+        private const int ColumnCount = 3600;      // polar columns of 0.1 deg
+        private const double InnerFraction = 0.01; // rows below this * R0 are blocked; anchors are clamped to them
         // skimage _fast_skeletonize: removal code of every 8-neighbourhood, index = 1 NW + 2 N + 4 NE + 8 E + 16 SE + 32 S + 64 SW + 128 W;
         // 1 -> removed in the first pass of a round, 2 -> in the second, 3 -> in both
         private static readonly byte[] SkeletonCodes =
@@ -32,12 +34,12 @@ namespace AntennaReader.Services
         };
         #endregion
 
-        #region Helper Function (Trace Curve)
+        #region Helper Function (Prepare Trace)
         /// <summary>
-        /// closed curve of calibration.ColourStrokes[colourStrokeIndex] in an 8-bit grey, BGR or BGRA image
-        /// (port of trace.trace_curve without anchors: one closed span through the seed row)
+        /// polar cost map of calibration.ColourStrokes[colourStrokeIndex] in an 8-bit grey, BGR or BGRA image, made once per image,
+        /// grid centre and curve; every anchor click reuses it (port of trace._prepare for colour candidates)
         /// </summary>
-        public static TraceResult TraceCurve(Mat image, GridCalibration calibration, int colourStrokeIndex)
+        public static TracePreparation PrepareTrace(Mat image, GridCalibration calibration, int colourStrokeIndex)
         {
             // 1. a plot and a colour stroke to trace
             if (!calibration.Found || calibration.RingRadiiY.Count == 0)
@@ -55,25 +57,95 @@ namespace AntennaReader.Services
             (int k, int half, int rows) = Frame(imageBgr, calibration, work);
             double rOuterWork = k * calibration.RingRadiiY[0];
             (double[] cost, double strokeWidth) = CostMap(work, k, half, rows, rOuterWork, calibration.ColourStrokes[colourStrokeIndex].MeanRgb);
+            return new TracePreparation
+            {
+                Calibration = calibration,
+                Cost = cost,
+                Rows = rows,
+                UpscaleFactor = k,
+                StrokeWidth = strokeWidth,
+                LowestRow = (int)Math.Round(InnerFraction * rOuterWork),
+            };
+        }
+        #endregion
 
-            // 3. cheapest closed path: the seed row at 0 deg, then one turn from the seed row back to it
-            int seedRow = SeedRow(cost, rows);
-            (int[] entryRows, int[] exitRows) = ClosedSpan(cost, rows, seedRow);
-
-            // 4. sub-pixel radius per column, working px -> original px; per degree = the value at the whole degree
-            double[] radii = Refine(cost, rows, entryRows, exitRows, strokeWidth);
+        #region Helper Function (Trace Curve)
+        /// <summary>
+        /// closed curve through the anchors (azimuth, radius in original px of the straightened frame) on a prepared cost map
+        /// (port of trace.trace_curve without tips and checks). the circle is cut at the anchor columns into spans, each solved on its
+        /// own from anchor row to anchor row, so a new anchor changes only the span between its neighbours. no anchor -> one closed
+        /// span through the seed row at 0 deg; one anchor -> one closed span through it
+        /// </summary>
+        public static TraceResult TraceCurve(TracePreparation preparation, IReadOnlyList<(double AzimuthDeg, double RadiusPx)> anchors)
+        {
+            int k = preparation.UpscaleFactor;
+            int rows = preparation.Rows;
             TraceResult result = new TraceResult { UpscaleFactor = k };
+            if (k > 1)
+            {
+                result.Warnings.Add(FormattableString.Invariant($"small plot (outer ring {preparation.Calibration.RingRadiiY[0]:F0} px): traced on a {k}x enlarged copy"));
+            }
+
+            // 1. anchors -> 0.1 deg column and row; a row outside the traced range is clamped and the radius with it; one per column, the last wins
+            SortedDictionary<int, (int Row, double Radius)> pins = new SortedDictionary<int, (int Row, double Radius)>();
+            foreach ((double azimuthDeg, double radiusPx) in anchors)
+            {
+                int column = (int)((Math.Round(azimuthDeg * ColumnCount / 360.0) % ColumnCount + ColumnCount) % ColumnCount);
+                int row = (int)Math.Round(radiusPx * k);
+                double radius = radiusPx;
+                if (row < preparation.LowestRow || row > rows - 1)
+                {
+                    row = Math.Clamp(row, preparation.LowestRow, rows - 1);
+                    radius = (double)row / k;
+                    result.Warnings.Add(FormattableString.Invariant($"anchor at {azimuthDeg:F1} deg, {radiusPx:F1} px lies outside the traced radius range and was moved to {radius:F1} px"));
+                }
+                if (pins.ContainsKey(column))
+                {
+                    result.Warnings.Add(FormattableString.Invariant($"two anchors fall on the same 0.1 deg column at {column * 360.0 / ColumnCount:F1} deg; the last one is used"));
+                }
+                pins[column] = (row, radius);
+            }
+
+            // 2. span ends: the anchors clockwise from 0 deg, or without anchors the seed row at 0 deg
+            List<(int Column, int Row)> ends = new List<(int Column, int Row)>();
+            foreach (KeyValuePair<int, (int Row, double Radius)> pin in pins)
+            {
+                ends.Add((pin.Key, pin.Value.Row));
+            }
+            if (ends.Count == 0)
+            {
+                ends.Add((0, SeedRow(preparation.Cost, rows)));
+            }
+
+            // 3. each span from its end to the next one's, spliced into entry and exit row per column
+            int[] entryRows = new int[ColumnCount];
+            int[] exitRows = new int[ColumnCount];
+            for (int i = 0; i < ends.Count; i++)
+            {
+                (int startColumn, int startRow) = ends[i];
+                (int endColumn, int endRow) = ends[(i + 1) % ends.Count];
+                (int[] columns, int[] spanEntryRows, int[] spanExitRows) = Span(preparation.Cost, rows, startColumn, startRow, endColumn, endRow);
+                for (int t = 0; t < columns.Length; t++)
+                {
+                    entryRows[columns[t]] = spanEntryRows[t];
+                    exitRows[columns[t]] = spanExitRows[t];
+                }
+            }
+
+            // 4. sub-pixel radius per column, working px -> original px; an anchor column is the anchor radius; per degree = the value at the whole degree
+            double[] radii = Refine(preparation.Cost, rows, entryRows, exitRows, preparation.StrokeWidth);
             for (int j = 0; j < ColumnCount; j++)
             {
                 result.RadiiDense[j] = radii[j] / k;
             }
+            foreach (KeyValuePair<int, (int Row, double Radius)> pin in pins)
+            {
+                result.RadiiDense[pin.Key] = pin.Value.Radius;
+                result.Anchors.Add((pin.Key * 360.0 / ColumnCount, pin.Value.Radius));
+            }
             for (int degree = 0; degree < 360; degree++)
             {
                 result.RadiiPerDegree[degree] = result.RadiiDense[degree * (ColumnCount / 360)];
-            }
-            if (k > 1)
-            {
-                result.Warnings.Add(FormattableString.Invariant($"small plot (outer ring {rOuterWork / k:F0} px): traced on a {k}x enlarged copy"));
             }
             return result;
         }
@@ -156,7 +228,6 @@ namespace AntennaReader.Services
             const float CostCurve0 = 0.01f;     // curve cost = CostCurve0 + CostCurve1 / dt^2, dt = distance to the stroke edge ...
             const float CostCurve1 = 0.03f;     // ... so 0.04 at the edge and less towards the centre line
             const double HubStrokeWidths = 3.0; // within this many stroke widths of the centre curve ink costs CostOtherInk
-            const double InnerFraction = 0.01;  // rows below this * R0 are blocked
 
             // 1. every working pixel: chroma, OpenCV hue, grey, inside the disc of radius rows
             int size = 2 * half;
@@ -604,36 +675,34 @@ namespace AntennaReader.Services
         }
         #endregion
 
-        #region Helper Function (Closed Span)
+        #region Helper Function (Span)
         /// <summary>
-        /// cheapest path that leaves column 0 at the seed row and arrives there again after one clockwise turn
-        /// (port of trace._span with j0 = j1 = 0 and r0 = r1 = seed row). returns entry and exit row per column
+        /// cheapest path that leaves startColumn at startRow and arrives at endRow in endColumn, clockwise, up to one full turn
+        /// (port of trace._span). returns the columns startColumn + 1 .. endColumn and the entry and exit row of each
         /// </summary>
-        private static (int[] EntryRows, int[] ExitRows) ClosedSpan(double[] cost, int rows, int seedRow)
+        private static (int[] Columns, int[] EntryRows, int[] ExitRows) Span(double[] cost, int rows, int startColumn, int startRow, int endColumn, int endRow)
         {
-            const double Big = 1e12; // start cost of every row but the seed row
+            const double Big = 1e12; // start cost of every row but the start row
 
-            // 1. columns 1 .. 3599, then 0
-            int[] columns = new int[ColumnCount];
-            for (int t = 0; t < ColumnCount; t++)
+            // 1. the columns after startColumn up to endColumn; the same column -> one full turn
+            int length = ((endColumn - startColumn) % ColumnCount + ColumnCount) % ColumnCount;
+            if (length == 0)
             {
-                columns[t] = (t + 1) % ColumnCount;
+                length = ColumnCount;
             }
+            int[] columns = new int[length];
+            for (int t = 0; t < length; t++)
+            {
+                columns[t] = (startColumn + 1 + t) % ColumnCount;
+            }
+
+            // 2. one forward pass from the start row, back from the end row
             double[] start = new double[rows];
             Array.Fill(start, Big);
-            start[seedRow] = 0.0;
+            start[startRow] = 0.0;
             (_, int[] entry) = Run(cost, rows, columns, start);
-            (int[] spanEntryRows, int[] spanExitRows) = Backtrack(entry, rows, seedRow);
-
-            // 2. path order -> column order
-            int[] entryRows = new int[ColumnCount];
-            int[] exitRows = new int[ColumnCount];
-            for (int t = 0; t < ColumnCount; t++)
-            {
-                entryRows[columns[t]] = spanEntryRows[t];
-                exitRows[columns[t]] = spanExitRows[t];
-            }
-            return (entryRows, exitRows);
+            (int[] entryRows, int[] exitRows) = Backtrack(entry, rows, endRow);
+            return (columns, entryRows, exitRows);
         }
         #endregion
 

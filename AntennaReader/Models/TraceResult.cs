@@ -13,6 +13,7 @@ namespace AntennaReader.Models
         public double[] RadiiDense { get; set; } = new double[3600];   // one per 0.1 deg column, column j at azimuth j / 10
         public double[] RadiiPerDegree { get; set; } = new double[360]; // RadiiDense at every whole degree
         public int UpscaleFactor { get; set; } = 1;                    // k > 1: traced on a k times enlarged copy
+        public List<(double AzimuthDeg, double RadiusPx)> Anchors { get; set; } = new List<(double AzimuthDeg, double RadiusPx)>(); // enforced: on the 0.1 deg column, radius clamped to the traced range
         public List<string> Warnings { get; set; } = new List<string>();
         #endregion
     }
