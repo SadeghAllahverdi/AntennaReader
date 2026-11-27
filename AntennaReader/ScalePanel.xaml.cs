@@ -18,7 +18,8 @@ namespace AntennaReader
     public partial class ScalePanel : UserControl
     {
         #region Attributes
-        public GridCalibration? Calibration { get; private set; } // the grid the panel was opened for
+        private Func<GridCalibration>? _currentGrid;              // the detected grid with the user's current ellipse as outer ring
+        public GridCalibration? Calibration => this._currentGrid?.Invoke(); // the grid the scale is for, read at every check
         public RadialScale? Scale { get; private set; }          // set when both numbers can be read
         public int CurveStrokeIndex { get; private set; } = -1;  // index into the calibration's ColourStrokes of the curve to trace; -1 -> none
         public event Action? Applied;                            // the user accepted the scale (and the curve)
@@ -34,15 +35,16 @@ namespace AntennaReader
         #region Helper Function (Open)
         /// <summary>
         /// shows the panel for a new grid: what the ring spacing suggests, the outer-ring warnings, empty boxes (a pre-filled guess gets
-        /// confirmed without looking at the plot) and the curves; a curve is pre-selected only when it is clear
+        /// confirmed without looking at the plot) and the curves; a curve is pre-selected only when it is clear.
+        /// currentGrid gives the grid with the user's current ellipse, so a corrected ellipse counts in every check
         /// </summary>
-        public void Open(GridCalibration calibration)
+        public void Open(GridCalibration calibration, Func<GridCalibration> currentGrid)
         {
             const double CurveMinCoverage = 0.3;  // offered: a coloured stroke on at least this share of the circle (annotations in the samples: at most 20 %)
             const double CurveSureCoverage = 0.5; // pre-selected: the only one offered, on at least half the circle (a scan's paper tint reached 43 %)
 
             // 1. fresh state
-            this.Calibration = calibration;
+            this._currentGrid = currentGrid;
             this.Scale = null;
             this.CurveStrokeIndex = -1;
             OuterBox.Text = string.Empty;
@@ -107,24 +109,35 @@ namespace AntennaReader
 
         #region Text Changed -> Ring Labels
         /// <summary>
-        /// checks the two numbers against all detected rings while the user types
+        /// checks the two numbers while the user types
         /// </summary>
         private void RingLabels_TextChanged(object sender, TextChangedEventArgs e)
         {
+            CheckRingLabels();
+        }
+        #endregion
+
+        #region Helper Function (Check Ring Labels)
+        /// <summary>
+        /// scale from the two numbers and the rings of the current grid (the user's ellipse counts), with what does not fit
+        /// </summary>
+        private void CheckRingLabels()
+        {
             this.Scale = null;
             CheckText.Text = string.Empty;
-            if (this.Calibration != null && TryReadNumber(OuterBox.Text, out double outer) && TryReadNumber(NextBox.Text, out double next))
+            GridCalibration? calibration = this.Calibration;
+            if (calibration != null && TryReadNumber(OuterBox.Text, out double outer) && TryReadNumber(NextBox.Text, out double next))
             {
                 try
                 {
                     List<string> problems = new List<string>();
-                    RadialScale scale = RadialScale.FromOuterRings(this.Calibration.RingRadiiY, outer, next, problems);
+                    RadialScale scale = RadialScale.FromOuterRings(calibration.RingRadiiY, outer, next, problems);
                     string law = (scale.Law == ScaleLaw.Field)
                         ? "Field strength scale (radius proportional to E/Emax)"
                         : $"Evenly spaced dB scale ({scale.InnerDb - scale.OuterDb:0.##} dB per ring)";
                     CheckText.Foreground = (problems.Count == 0) ? Brushes.Green : Brushes.DarkRed;
                     CheckText.Text = (problems.Count == 0)
-                        ? $"{law}: fits all {this.Calibration.RingRadiiY.Count} rings."
+                        ? $"{law}: fits all {calibration.RingRadiiY.Count} rings."
                         : $"{law}. Please check:\n" + string.Join("\n", problems);
                     this.Scale = scale;
                 }
@@ -161,10 +174,15 @@ namespace AntennaReader
 
         #region Click -> Apply
         /// <summary>
-        /// accepts the scale; problems do not block, the user has looked at them
+        /// accepts the scale; checked once more first, because the user may have moved the ellipse after typing. problems do not block
         /// </summary>
         private void Apply_Click(object sender, RoutedEventArgs e)
         {
+            CheckRingLabels();
+            if (!ApplyButton.IsEnabled)
+            {
+                return;
+            }
             this.Visibility = Visibility.Collapsed;
             Applied?.Invoke();
         }

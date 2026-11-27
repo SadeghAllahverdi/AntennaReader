@@ -179,7 +179,7 @@ namespace AntennaReader
                 drawingCanvas.SetDiagramBounds(new Point(centreX - radiusX, centreY - radiusY), new Point(centreX + radiusX, centreY + radiusY));
 
                 // the user reads the ring numbers (and picks the curve) in the panel; Apply -> ScalePanel_Applied, Close -> the manual workflow
-                scalePanel.Open(calibration);
+                scalePanel.Open(calibration, () => GridWithUserEllipse(calibration));
             }
             catch (Exception ex)
             {
@@ -202,10 +202,26 @@ namespace AntennaReader
         /// </summary>
         private void ScalePanel_Applied()
         {
-            if (scalePanel.Calibration != null && scalePanel.Scale != null)
+            GridCalibration? calibration = scalePanel.Calibration;
+            if (calibration != null && scalePanel.Scale != null)
             {
-                ApplyDetectedScale(scalePanel.Calibration, scalePanel.Scale, scalePanel.CurveStrokeIndex);
+                ApplyDetectedScale(calibration, scalePanel.Scale, scalePanel.CurveStrokeIndex);
             }
+        }
+        #endregion
+
+        #region Helper Function -> Grid With User Ellipse
+        /// <summary>
+        /// the detected grid with the ellipse as the user left it: moved or resized, it is the outermost ring (the user's correction wins)
+        /// </summary>
+        private GridCalibration GridWithUserEllipse(GridCalibration detected)
+        {
+            if (drawingCanvas.DiagramCenter is not Point centre)
+            {
+                return detected;
+            }
+            return detected.WithOuterEllipse(centre.X - drawingCanvas.BackgroundDrawX, centre.Y - drawingCanvas.BackgroundDrawY,
+                                             drawingCanvas.DiagramRadiusX, drawingCanvas.DiagramRadiusY);
         }
         #endregion
 

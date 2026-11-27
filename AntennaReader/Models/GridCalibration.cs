@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.Linq;
 
 namespace AntennaReader.Models
 {
@@ -91,6 +92,49 @@ namespace AntennaReader.Models
         {
             double angle = (azimuthDeg + this.RotationDeg) * Math.PI / 180.0;
             return (this.CentreX + this.AspectXOverY * radius * Math.Sin(angle), this.CentreY - radius * Math.Cos(angle));
+        }
+        #endregion
+
+        #region Helper Function (With Outer Ellipse)
+        /// <summary>
+        /// the grid with the user's ellipse as its outermost ring (centre, size and x/y aspect from the ellipse), when the user moved or
+        /// resized it by more than a pixel; detected rings within half a ring gap of it are the same ring and give way, the inner ones stay
+        /// </summary>
+        public GridCalibration WithOuterEllipse(double centreX, double centreY, double radiusX, double radiusY)
+        {
+            const double SamePlacePx = 1.0; // closer than this to the detected outer ring -> the user did not change the ellipse
+
+            // 1. unchanged ellipse -> the detection as it is
+            if (Math.Abs(centreX - this.CentreX) <= SamePlacePx && Math.Abs(centreY - this.CentreY) <= SamePlacePx &&
+                Math.Abs(radiusY - this.RingRadiiY[0]) <= SamePlacePx)
+            {
+                return this;
+            }
+
+            // 2. the user's ring first, then the detected rings clearly inside it (more than half the median ring gap)
+            List<double> gaps = new List<double>();
+            for (int i = 1; i < this.RingRadiiY.Count; i++)
+            {
+                gaps.Add(this.RingRadiiY[i - 1] - this.RingRadiiY[i]);
+            }
+            gaps.Sort();
+            double halfGap = (gaps.Count > 0) ? 0.5 * gaps[gaps.Count / 2] : 0.0;
+            double aspect = radiusX / radiusY;
+            GridCalibration adjusted = this.WithCentre(centreX, centreY);
+            adjusted.AspectXOverY = aspect;
+            adjusted.RingRadiiY = new List<double> { radiusY };
+            adjusted.RingLineWidths = new List<double> { this.RingLineWidths[0] };
+            for (int i = 0; i < this.RingRadiiY.Count; i++)
+            {
+                if (this.RingRadiiY[i] < radiusY - halfGap)
+                {
+                    adjusted.RingRadiiY.Add(this.RingRadiiY[i]);
+                    adjusted.RingLineWidths.Add(this.RingLineWidths[i]);
+                }
+            }
+            adjusted.RingRadiiX = adjusted.RingRadiiY.Select(r => r * aspect).ToList();
+            adjusted.RingInkBeyondOuter = this.RingInkBeyondOuter.Where(ink => ink.Radius > radiusY + halfGap).ToList();
+            return adjusted;
         }
         #endregion
 
