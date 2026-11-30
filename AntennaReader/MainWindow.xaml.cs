@@ -664,7 +664,8 @@ namespace AntennaReader
                 {
                     measurements[degree] = drawingCanvas.DbFromDistance(trace.RadiiPerDegree[degree] / drawingCanvas.DiagramRadiusY);
                 }
-                drawingCanvas.SetTracedCurve(measurements, trace.Anchors, preparation);
+                List<(double AzimuthDeg, double RadiusPx)> autoTips = trace.Tips.Where(tip => tip.Source == TipSource.Auto).Select(tip => (tip.AzimuthDeg, tip.RadiusPx)).ToList();
+                drawingCanvas.SetTracedCurve(measurements, trace.Anchors, autoTips, preparation);
                 _lastUsedAlgorithm = null; // live tuning would replace the traced curve with the old algorithm's
                 if (isDebug)
                 {

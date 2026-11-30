@@ -18,6 +18,7 @@ namespace AntennaReader
         public Point? EndPoint { get; set; }
         public Dictionary<int, (double, Point)> Measurements { get; set; }
         public List<(double AzimuthDeg, double RadiusPx)> Anchors { get; set; } // anchors of the traced curve
+        public List<(double AzimuthDeg, double RadiusPx)> AutoTips { get; set; } // null tips the tracer pinned by itself
         public bool IsLocked { get; set; }
         public DrawingCanvasSetting Setting { get; set; }
         #endregion
@@ -32,6 +33,7 @@ namespace AntennaReader
             this.EndPoint = null;
             this.Measurements = new Dictionary<int, (double, Point)>();
             this.Anchors = new List<(double AzimuthDeg, double RadiusPx)>();
+            this.AutoTips = new List<(double AzimuthDeg, double RadiusPx)>();
             this.IsLocked = false;
             this.Setting = new DrawingCanvasSetting();
         }
@@ -39,14 +41,16 @@ namespace AntennaReader
 
         #region Constructor 2
         /// <summary>
-        /// Constructor with measurements, anchors and settings as copy, used for undo/redo and saving/loading
+        /// Constructor with measurements, anchors, tips and settings as copy, used for undo/redo and saving/loading
         /// </summary>
-        public DiagramState(Point? startPoint, Point? endPoint, Dictionary<int, (double, Point)> measurements, IReadOnlyList<(double AzimuthDeg, double RadiusPx)> anchors, bool isLocked, DrawingCanvasSetting setting)
+        public DiagramState(Point? startPoint, Point? endPoint, Dictionary<int, (double, Point)> measurements, IReadOnlyList<(double AzimuthDeg, double RadiusPx)> anchors,
+                            IReadOnlyList<(double AzimuthDeg, double RadiusPx)> autoTips, bool isLocked, DrawingCanvasSetting setting)
         {
             this.StartPoint = startPoint;
             this.EndPoint = endPoint;
             this.Measurements = new Dictionary<int, (double, Point)>(measurements);
             this.Anchors = new List<(double AzimuthDeg, double RadiusPx)>(anchors);
+            this.AutoTips = new List<(double AzimuthDeg, double RadiusPx)>(autoTips);
             this.IsLocked = isLocked;
             this.Setting = setting.Clone();
         }

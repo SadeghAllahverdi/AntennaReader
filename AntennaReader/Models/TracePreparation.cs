@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Collections.Generic;
 
 namespace AntennaReader.Models
 {
@@ -16,6 +17,7 @@ namespace AntennaReader.Models
         public int UpscaleFactor { get; set; } = 1;  // k
         public double StrokeWidth { get; set; }      // working px
         public int LowestRow { get; set; }           // innermost row the path and the anchors may use
+        public List<(int Column, double AzimuthDeg, double Row)> TipCandidates { get; set; } = new List<(int Column, double AzimuthDeg, double Row)>(); // stroke dead ends pointing along a radius, longest first; Row in working px
         #endregion
     }
 }

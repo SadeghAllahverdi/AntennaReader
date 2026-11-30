@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Runtime.InteropServices;
 using AntennaReader.Models;
 using OpenCvSharp;
@@ -8,7 +9,7 @@ namespace AntennaReader.Services
 {
     /// <summary>
     /// Traces the closed pattern curve of one coloured stroke of a polar plot: cost map, closed-path dynamic programme, sub-pixel radius.
-    /// Port of the colour-candidate path of engine/antenna_engine/trace.py (trace_curve without null tips and checks). Frames:
+    /// Port of the colour-candidate path of engine/antenna_engine/trace.py (trace_curve with null tips, without checks). Frames:
     /// - straightened: the grid's x/y aspect and rotation removed, centre kept; distance = plot radius in original px, angle = azimuth;
     /// - working: the straightened frame enlarged k times, a square of 2 * half px around the centre, made by one warp;
     /// - polar: column j = azimuth j / 10 deg, row r = radius r working px, stored column by column [j * rows + r].
@@ -19,6 +20,11 @@ namespace AntennaReader.Services
         #region Attributes
         private const int ColumnCount = 3600;      // polar columns of 0.1 deg
         private const double InnerFraction = 0.01; // rows below this * R0 are blocked; anchors are clamped to them
+        private const float CostPaper = 1.0f;      // cost of paper, and outside the image
+        private const double CurveInkCost = 0.01 + 0.03 + 1e-3; // curve cost at the stroke edge, plus 0.001: at or below it a row is curve ink
+        private const int TipMax = 12;             // automatic tip pins per span
+        // one solved span: leaves StartColumn at StartRow, arrives at EndRow in EndColumn; entry and exit row of every column it covers
+        private readonly record struct SpanPath(int StartColumn, int StartRow, int EndColumn, int EndRow, int[] Columns, int[] EntryRows, int[] ExitRows, double Cost);
         // skimage _fast_skeletonize: removal code of every 8-neighbourhood, index = 1 NW + 2 N + 4 NE + 8 E + 16 SE + 32 S + 64 SW + 128 W;
         // 1 -> removed in the first pass of a round, 2 -> in the second, 3 -> in both
         private static readonly byte[] SkeletonCodes =
@@ -56,7 +62,8 @@ namespace AntennaReader.Services
             using Mat work = new Mat();
             (int k, int half, int rows) = Frame(imageBgr, calibration, work);
             double rOuterWork = k * calibration.RingRadiiY[0];
-            (double[] cost, double strokeWidth) = CostMap(work, k, half, rows, rOuterWork, calibration.ColourStrokes[colourStrokeIndex].MeanRgb);
+            (double[] cost, double strokeWidth, List<(int Column, double AzimuthDeg, double Row)> tipCandidates) =
+                CostMap(work, k, half, rows, rOuterWork, calibration.ColourStrokes[colourStrokeIndex].MeanRgb);
             return new TracePreparation
             {
                 Calibration = calibration,
@@ -65,6 +72,7 @@ namespace AntennaReader.Services
                 UpscaleFactor = k,
                 StrokeWidth = strokeWidth,
                 LowestRow = (int)Math.Round(InnerFraction * rOuterWork),
+                TipCandidates = tipCandidates,
             };
         }
         #endregion
@@ -72,11 +80,12 @@ namespace AntennaReader.Services
         #region Helper Function (Trace Curve)
         /// <summary>
         /// closed curve through the anchors (azimuth, radius in original px of the straightened frame) on a prepared cost map
-        /// (port of trace.trace_curve without tips and checks). the circle is cut at the anchor columns into spans, each solved on its
-        /// own from anchor row to anchor row, so a new anchor changes only the span between its neighbours. no anchor -> one closed
-        /// span through the seed row at 0 deg; one anchor -> one closed span through it
+        /// (port of trace.trace_curve without checks). the circle is cut at the anchor columns into spans, each solved on its own from
+        /// anchor row to anchor row with the tip pins decided inside it, so a new anchor changes only the span between its neighbours.
+        /// no anchor -> one closed span through the seed row at 0 deg; one anchor -> one closed span through it. a tip candidate
+        /// within 0.5 deg of a rejected azimuth is not pinned
         /// </summary>
-        public static TraceResult TraceCurve(TracePreparation preparation, IReadOnlyList<(double AzimuthDeg, double RadiusPx)> anchors)
+        public static TraceResult TraceCurve(TracePreparation preparation, IReadOnlyList<(double AzimuthDeg, double RadiusPx)> anchors, IReadOnlyList<double>? rejectedTipsDeg = null)
         {
             int k = preparation.UpscaleFactor;
             int rows = preparation.Rows;
@@ -117,22 +126,29 @@ namespace AntennaReader.Services
                 ends.Add((0, SeedRow(preparation.Cost, rows)));
             }
 
-            // 3. each span from its end to the next one's, spliced into entry and exit row per column
+            // 3. each span from its end to the next one's, split at its accepted tips, spliced into entry and exit row per column
             int[] entryRows = new int[ColumnCount];
             int[] exitRows = new int[ColumnCount];
             for (int i = 0; i < ends.Count; i++)
             {
                 (int startColumn, int startRow) = ends[i];
                 (int endColumn, int endRow) = ends[(i + 1) % ends.Count];
-                (int[] columns, int[] spanEntryRows, int[] spanExitRows) = Span(preparation.Cost, rows, startColumn, startRow, endColumn, endRow);
-                for (int t = 0; t < columns.Length; t++)
+                (List<SpanPath> pieces, List<(int Column, int Row)> tips) = SpanWithTips(preparation, startColumn, startRow, endColumn, endRow, rejectedTipsDeg ?? Array.Empty<double>());
+                foreach (SpanPath piece in pieces)
                 {
-                    entryRows[columns[t]] = spanEntryRows[t];
-                    exitRows[columns[t]] = spanExitRows[t];
+                    for (int t = 0; t < piece.Columns.Length; t++)
+                    {
+                        entryRows[piece.Columns[t]] = piece.EntryRows[t];
+                        exitRows[piece.Columns[t]] = piece.ExitRows[t];
+                    }
+                }
+                foreach ((int column, int row) in tips)
+                {
+                    result.Tips.Add((column * 360.0 / ColumnCount, (double)row / k, TipSource.Auto));
                 }
             }
 
-            // 4. sub-pixel radius per column, working px -> original px; an anchor column is the anchor radius; per degree = the value at the whole degree
+            // 4. sub-pixel radius per column, working px -> original px; an anchor column is the anchor radius
             double[] radii = Refine(preparation.Cost, rows, entryRows, exitRows, preparation.StrokeWidth);
             for (int j = 0; j < ColumnCount; j++)
             {
@@ -143,10 +159,43 @@ namespace AntennaReader.Services
                 result.RadiiDense[pin.Key] = pin.Value.Radius;
                 result.Anchors.Add((pin.Key * 360.0 / ColumnCount, pin.Value.Radius));
             }
+
+            // 5. deepest radius in each column (a steep column reaches its lower row), and per whole degree within +-0.5 deg
+            double[] lowest = new double[ColumnCount];
+            for (int j = 0; j < ColumnCount; j++)
+            {
+                int low = Math.Min(entryRows[j], exitRows[j]);
+                lowest[j] = (Math.Abs(exitRows[j] - entryRows[j]) > 1) ? (double)low / k : result.RadiiDense[j];
+                if (pins.TryGetValue(j, out (int Row, double Radius) pin)) lowest[j] = Math.Min(pin.Radius, (double)low / k);
+            }
+            int perDegree = ColumnCount / 360;
             for (int degree = 0; degree < 360; degree++)
             {
-                result.RadiiPerDegree[degree] = result.RadiiDense[degree * (ColumnCount / 360)];
+                result.RadiiMin[degree] = double.PositiveInfinity;
+                for (int offset = -perDegree / 2; offset <= perDegree / 2; offset++)
+                {
+                    result.RadiiMin[degree] = Math.Min(result.RadiiMin[degree], lowest[(degree * perDegree + offset + ColumnCount) % ColumnCount]);
+                }
             }
+
+            // 6. per whole degree: the anchor, else the curve at that azimuth
+            for (int degree = 0; degree < 360; degree++)
+            {
+                int column = degree * perDegree;
+                result.RadiiPerDegree[degree] = pins.TryGetValue(column, out (int Row, double Radius) pin)
+                    ? pin.Radius
+                    : RadiusAtColumn(preparation.Cost, rows, entryRows, exitRows, radii, column) / k;
+            }
+
+            // 7. tip candidates that a user anchor replaced (on the same or the next column), by azimuth
+            foreach (KeyValuePair<int, (int Row, double Radius)> pin in pins)
+            {
+                if (preparation.TipCandidates.Any(tip => Math.Abs(tip.Column - pin.Key) <= 1 || Math.Abs(tip.Column - pin.Key) >= ColumnCount - 1))
+                {
+                    result.Tips.Add((pin.Key * 360.0 / ColumnCount, pin.Value.Radius, TipSource.Anchor));
+                }
+            }
+            result.Tips = result.Tips.OrderBy(tip => tip.AzimuthDeg).ToList();
             return result;
         }
         #endregion
@@ -215,15 +264,14 @@ namespace AntennaReader.Services
 
         #region Helper Function (Cost Map)
         /// <summary>
-        /// polar cost of a colour candidate and the stroke width of its ink (port of the colour branch of trace._prepare and of
-        /// trace._build_cost, which has no grid model, bridges or blobs for it): curve ink cheap, cheapest on its centre line;
-        /// other ink cheap to cross; paper expensive
+        /// polar cost of a colour candidate, the stroke width of its ink and its tip candidates (port of the colour branch of
+        /// trace._prepare and of trace._build_cost, which has no grid model, bridges or blobs for it): curve ink cheap, cheapest on its
+        /// centre line; other ink cheap to cross; paper expensive
         /// </summary>
-        private static (double[] Cost, double StrokeWidth) CostMap(Mat work, int k, int half, int rows, double rOuterWork, int[] meanRgb)
+        private static (double[] Cost, double StrokeWidth, List<(int Column, double AzimuthDeg, double Row)> TipCandidates) CostMap(Mat work, int k, int half, int rows, double rOuterWork, int[] meanRgb)
         {
             const int ChromaColoured = 30;      // max - min channel from which a pixel counts as coloured
             const double SpeckArea = 0.5;       // curve pieces smaller than this * stroke width^2 (and than 4 px) are specks
-            const float CostPaper = 1.0f;       // paper, and outside the image
             const float CostOtherInk = 0.30f;   // dark ink, other colours, text
             const float CostCurve0 = 0.01f;     // curve cost = CostCurve0 + CostCurve1 / dt^2, dt = distance to the stroke edge ...
             const float CostCurve1 = 0.03f;     // ... so 0.04 at the edge and less towards the centre line
@@ -326,7 +374,110 @@ namespace AntennaReader.Services
                 float value = (row < hubRows) ? Math.Max(polar[index], CostOtherInk) : polar[index];
                 cost[index] = (row < blockedRows) ? 4 * CostPaper : value;
             }
-            return (cost, strokeWidth);
+
+            // 7. tip candidates: dead ends of the curve ink that end in paper (any ink, also the candidate's own specks, is not paper)
+            bool[] ink = new bool[size * size];
+            for (int i = 0; i < ink.Length; i++)
+            {
+                ink[i] = dark[i] || coloured[i] || curve[i] != 0;
+            }
+            return (cost, strokeWidth, FindTips(kept, ink, size, half, rOuterWork, strokeWidth));
+        }
+        #endregion
+
+        #region Helper Function (Find Tips)
+        /// <summary>
+        /// dead ends of curve strokes that end in paper and point along a radius: null stems, needle lobes (port of trace._find_tips).
+        /// the shortest closed path skips such a stem, so each is a candidate pin; the longest strokes first, at most 3 * TipMax
+        /// </summary>
+        private static List<(int Column, double AzimuthDeg, double Row)> FindTips(byte[] curve, bool[] ink, int size, int half, double rOuterWork, double strokeWidth)
+        {
+            const double MinLengthStrokeWidths = 4.0; // the stroke behind the end is at least this many stroke widths long ...
+            const double WalkStrokeWidths = 15.0;     // ... measured along at most this many
+            const double MaxTiltDeg = 35.0;           // the stroke's end points at most this far off the radius
+
+            // 1. skeleton ends: skeleton pixels with exactly one skeleton neighbour
+            bool[] skeleton = Skeleton(curve, size);
+            double minLength = Math.Max(8.0, MinLengthStrokeWidths * strokeWidth);
+            int walk = (int)Math.Max(60.0, WalkStrokeWidths * strokeWidth);
+            double ahead = 1.5 * strokeWidth + 2.0;
+            int box = Math.Max(2, (int)Math.Round(0.5 * strokeWidth));
+            double cosTilt = Math.Cos(MaxTiltDeg * Math.PI / 180.0);
+            List<(int Column, double AzimuthDeg, double Row, int Length)> tips = new List<(int Column, double AzimuthDeg, double Row, int Length)>();
+            for (int y = 0; y < size; y++)
+            {
+                for (int x = 0; x < size; x++)
+                {
+                    if (!skeleton[y * size + x] || SkeletonNeighbours(skeleton, size, y, x, -1).Count != 1) continue;
+
+                    // 2. walk along the skeleton while it does not branch
+                    int py = y;
+                    int px = x;
+                    int previous = -1;
+                    int length = 0;
+                    while (length < walk)
+                    {
+                        List<int> next = SkeletonNeighbours(skeleton, size, py, px, previous);
+                        if (next.Count != 1) break;
+                        previous = py * size + px;
+                        py = next[0] / size;
+                        px = next[0] % size;
+                        length++;
+                    }
+                    if (length < minLength) continue;
+
+                    // 3. the end points along a radius (direction from the walk's last pixel to the end) inside the plot
+                    double dx = x - px;
+                    double dy = y - py;
+                    double norm = Math.Max(Math.Sqrt(dx * dx + dy * dy), 1e-9);
+                    dx /= norm;
+                    dy /= norm;
+                    double rx = x + 0.5 - half;
+                    double ry = y + 0.5 - half;
+                    double r = Math.Sqrt(rx * rx + ry * ry);
+                    if (r < InnerFraction * rOuterWork || r > rOuterWork) continue;
+                    if (Math.Abs(dx * rx + dy * ry) / Math.Max(r, 1e-9) < cosTilt) continue;
+
+                    // 4. and ends in paper: no ink in a small box a little ahead of it
+                    int aheadX = (int)Math.Round(x + ahead * dx);
+                    int aheadY = (int)Math.Round(y + ahead * dy);
+                    if (aheadX < box || aheadX >= size - box || aheadY < box || aheadY >= size - box) continue;
+                    bool inkAhead = false;
+                    for (int by = aheadY - box; by <= aheadY + box && !inkAhead; by++)
+                    {
+                        for (int bx = aheadX - box; bx <= aheadX + box && !inkAhead; bx++)
+                        {
+                            inkAhead = ink[by * size + bx];
+                        }
+                    }
+                    if (inkAhead) continue;
+                    double azimuth = ((Math.Atan2(rx, -ry) * 180.0 / Math.PI) % 360.0 + 360.0) % 360.0;
+                    tips.Add(((int)Math.Round(azimuth * ColumnCount / 360.0) % ColumnCount, azimuth, r, length));
+                }
+            }
+            return tips.OrderByDescending(t => t.Length).ThenBy(t => t.AzimuthDeg).Take(3 * TipMax)
+                       .Select(t => (t.Column, t.AzimuthDeg, t.Row)).ToList();
+        }
+        #endregion
+
+        #region Helper Function (Skeleton Neighbours)
+        /// <summary>
+        /// indices [y * size + x] of the skeleton pixels among the 8 neighbours of (y, x), row by row, without the index excluded (-1 -> none)
+        /// </summary>
+        private static List<int> SkeletonNeighbours(bool[] skeleton, int size, int y, int x, int excluded)
+        {
+            List<int> neighbours = new List<int>();
+            for (int a = -1; a <= 1; a++)
+            {
+                for (int b = -1; b <= 1; b++)
+                {
+                    int ny = y + a;
+                    int nx = x + b;
+                    if ((a == 0 && b == 0) || ny < 0 || ny >= size || nx < 0 || nx >= size || ny * size + nx == excluded) continue;
+                    if (skeleton[ny * size + nx]) neighbours.Add(ny * size + nx);
+                }
+            }
+            return neighbours;
         }
         #endregion
 
@@ -678,9 +829,9 @@ namespace AntennaReader.Services
         #region Helper Function (Span)
         /// <summary>
         /// cheapest path that leaves startColumn at startRow and arrives at endRow in endColumn, clockwise, up to one full turn
-        /// (port of trace._span). returns the columns startColumn + 1 .. endColumn and the entry and exit row of each
+        /// (port of trace._span). covers the columns startColumn + 1 .. endColumn
         /// </summary>
-        private static (int[] Columns, int[] EntryRows, int[] ExitRows) Span(double[] cost, int rows, int startColumn, int startRow, int endColumn, int endRow)
+        private static SpanPath Span(double[] cost, int rows, int startColumn, int startRow, int endColumn, int endRow)
         {
             const double Big = 1e12; // start cost of every row but the start row
 
@@ -700,9 +851,72 @@ namespace AntennaReader.Services
             double[] start = new double[rows];
             Array.Fill(start, Big);
             start[startRow] = 0.0;
-            (_, int[] entry) = Run(cost, rows, columns, start);
+            (double[] final, int[] entry) = Run(cost, rows, columns, start);
             (int[] entryRows, int[] exitRows) = Backtrack(entry, rows, endRow);
-            return (columns, entryRows, exitRows);
+            return new SpanPath(startColumn, startRow, endColumn, endRow, columns, entryRows, exitRows, final[endRow]);
+        }
+        #endregion
+
+        #region Helper Function (Span With Tips)
+        /// <summary>
+        /// one span between fixed ends, split at every tip candidate inside it that the path misses by more than about one stroke width
+        /// when forcing the path through it costs about what travelling along curve ink would (port of trace._span_with_tips). the
+        /// decision uses only this span, so it does not depend on anchors elsewhere; a candidate on an end column is left to the anchor
+        /// there. returns the pieces in order and the accepted tips (column, row)
+        /// </summary>
+        private static (List<SpanPath> Pieces, List<(int Column, int Row)> Tips) SpanWithTips(TracePreparation preparation, int startColumn, int startRow,
+                                                                                            int endColumn, int endRow, IReadOnlyList<double> rejectedTipsDeg)
+        {
+            const double MinDetourStrokeWidths = 1.0; // a candidate the path misses by less than this many stroke widths is on it already
+            const double CostPerPx = 0.12;            // a pin may add this much cost per px of detour, plus a stroke width of paper
+            const double RejectedWithinDeg = 0.5;     // a candidate this close to a rejected azimuth is not pinned
+
+            double[] cost = preparation.Cost;
+            int rows = preparation.Rows;
+            double strokeWidth = preparation.StrokeWidth;
+            int length = ((endColumn - startColumn) % ColumnCount + ColumnCount) % ColumnCount;
+            if (length == 0)
+            {
+                length = ColumnCount;
+            }
+            List<SpanPath> pieces = new List<SpanPath> { Span(cost, rows, startColumn, startRow, endColumn, endRow) };
+            List<(int Column, int Row)> accepted = new List<(int Column, int Row)>();
+            foreach ((int column, double azimuthDeg, double row) in preparation.TipCandidates)
+            {
+                // 1. strictly inside this span, not rejected, at most TipMax, inside the traced radius range
+                int offset = ((column - startColumn) % ColumnCount + ColumnCount) % ColumnCount;
+                if (offset == 0 || offset >= length) continue;
+                if (rejectedTipsDeg.Any(z => Math.Abs(((azimuthDeg - z + 180.0) % 360.0 + 360.0) % 360.0 - 180.0) <= RejectedWithinDeg)) continue;
+                if (accepted.Count >= TipMax) break;
+                int tipRow = (int)Math.Round(row);
+                if (tipRow < preparation.LowestRow || tipRow >= rows) continue;
+
+                // 2. how far the path of the piece holding the candidate's column misses it
+                int index = 0;
+                int into = ((column - pieces[0].StartColumn) % ColumnCount + ColumnCount) % ColumnCount;
+                while (into == 0 || into > pieces[index].Columns.Length)
+                {
+                    index++;
+                    into = ((column - pieces[index].StartColumn) % ColumnCount + ColumnCount) % ColumnCount;
+                }
+                SpanPath piece = pieces[index];
+                int t = into - 1;
+                int low = Math.Min(piece.EntryRows[t], piece.ExitRows[t]);
+                int high = Math.Max(piece.EntryRows[t], piece.ExitRows[t]);
+                double detour = Math.Max(0.0, Math.Max(low - tipRow, tipRow - high));
+                if (detour < Math.Max(2.0, MinDetourStrokeWidths * strokeWidth)) continue;
+
+                // 3. the piece through the candidate -> two pieces, kept when the extra cost is small
+                SpanPath before = Span(cost, rows, piece.StartColumn, piece.StartRow, column, tipRow);
+                SpanPath after = Span(cost, rows, column, tipRow, piece.EndColumn, piece.EndRow);
+                if (before.Cost + after.Cost - piece.Cost <= CostPerPx * detour + strokeWidth * CostPaper)
+                {
+                    pieces[index] = before;
+                    pieces.Insert(index + 1, after);
+                    accepted.Add((column, tipRow));
+                }
+            }
+            return (pieces, accepted);
         }
         #endregion
 
@@ -713,8 +927,7 @@ namespace AntennaReader.Services
         /// </summary>
         private static double[] Refine(double[] cost, int rows, int[] entryRows, int[] exitRows, double strokeWidth)
         {
-            const double Threshold = 0.01 + 0.03 + 1e-3; // curve cost at the stroke edge, plus 0.001
-            const double RunStrokeWidths = 4.0;          // centring only on radial ink runs shorter than this many stroke widths
+            const double RunStrokeWidths = 4.0; // centring only on radial ink runs shorter than this many stroke widths
 
             int limit = Math.Max(6, (int)Math.Round(RunStrokeWidths * strokeWidth));
             double[] radii = new double[ColumnCount];
@@ -725,27 +938,83 @@ namespace AntennaReader.Services
                 radii[j] = middle;
                 int start = j * rows;
                 int m = (int)Math.Round(middle);
-                if (Math.Abs(exitRows[j] - entryRows[j]) > 1 || cost[start + m] > Threshold) continue;
+                if (Math.Abs(exitRows[j] - entryRows[j]) > 1 || cost[start + m] > CurveInkCost) continue;
 
                 // 2. the run of curve cost round the path; a long radial run is a steep stroke -> keep the middle
                 int a = m;
-                while (a - 1 >= 0 && cost[start + a - 1] <= Threshold && m - a < limit) a--;
+                while (a - 1 >= 0 && cost[start + a - 1] <= CurveInkCost && m - a < limit) a--;
                 int b = m;
-                while (b + 1 < rows && cost[start + b + 1] <= Threshold && b - m < limit) b++;
+                while (b + 1 < rows && cost[start + b + 1] <= CurveInkCost && b - m < limit) b++;
                 if (m - a >= limit || b - m >= limit) continue;
 
-                // 3. centroid weighted by how far below the threshold each row is
-                double weightSum = 0.0;
-                double moment = 0.0;
-                for (int r = a; r <= b; r++)
-                {
-                    double weight = Threshold - cost[start + r] + 1e-4;
-                    weightSum += weight;
-                    moment += r * weight;
-                }
-                radii[j] = moment / weightSum;
+                // 3. the centroid of the run
+                radii[j] = InkCentroid(cost, start, a, b) ?? middle;
             }
             return radii;
+        }
+        #endregion
+
+        #region Helper Function (Radius At Column)
+        /// <summary>
+        /// radius of the path at the azimuth of one column in working px, for the per-degree values (no Python counterpart: Python
+        /// takes refined[column], the middle of a steep column, so a pinned null tip read about 6 dB short). not steep -> refined[column];
+        /// steep with a turnaround at one end of the column's run (the path moves back after the exit or came the other way into the
+        /// entry, flat columns skipped) -> that end's row, the tip, the lower one if both ends turn; a steep flank -> where the stroke
+        /// centre crosses this azimuth, the centroid of the curve ink on the run; a run over no curve ink (a jump) -> its middle
+        /// </summary>
+        private static double RadiusAtColumn(double[] cost, int rows, int[] entryRows, int[] exitRows, double[] refined, int column)
+        {
+            // 1. not steep
+            int entry = entryRows[column];
+            int exit = exitRows[column];
+            if (Math.Abs(exit - entry) <= 1) return refined[column];
+
+            // 2. a tip at an end of the run
+            int direction = Math.Sign(exit - entry);
+            bool exitTurns = PathDirection(entryRows, exitRows, column, 1) == -direction;
+            bool entryTurns = PathDirection(entryRows, exitRows, column, -1) == -direction;
+            if (exitTurns && entryTurns) return Math.Min(entry, exit);
+            if (exitTurns) return exit;
+            if (entryTurns) return entry;
+
+            // 3. a flank
+            return InkCentroid(cost, column * rows, Math.Min(entry, exit), Math.Max(entry, exit)) ?? (entry + exit) / 2.0;
+        }
+        #endregion
+
+        #region Helper Function (Path Direction)
+        /// <summary>
+        /// radial direction (+1 outward, -1 inward) of the first column after (step +1) or before (step -1) the given one whose path
+        /// moves; 0 if none moves
+        /// </summary>
+        private static int PathDirection(int[] entryRows, int[] exitRows, int column, int step)
+        {
+            for (int n = 1; n < ColumnCount; n++)
+            {
+                int j = ((column + step * n) % ColumnCount + ColumnCount) % ColumnCount;
+                if (exitRows[j] != entryRows[j]) return Math.Sign(exitRows[j] - entryRows[j]);
+            }
+            return 0;
+        }
+        #endregion
+
+        #region Helper Function (Ink Centroid)
+        /// <summary>
+        /// centroid of the rows a .. b of one polar column (from index start) that are curve ink, each weighted by how far its cost is
+        /// below CurveInkCost, so the stroke centre weighs most (the centring of trace._refine); null if none is curve ink
+        /// </summary>
+        private static double? InkCentroid(double[] cost, int start, int a, int b)
+        {
+            double weightSum = 0.0;
+            double moment = 0.0;
+            for (int r = a; r <= b; r++)
+            {
+                if (cost[start + r] > CurveInkCost) continue;
+                double weight = CurveInkCost - cost[start + r] + 1e-4;
+                weightSum += weight;
+                moment += r * weight;
+            }
+            return (weightSum > 0.0) ? moment / weightSum : null;
         }
         #endregion
     }

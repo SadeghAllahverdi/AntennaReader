@@ -126,6 +126,7 @@ namespace AntennaReader
         public int CurveStrokeIndex { get; private set; } = -1;         // colour stroke of DetectedGrid that Ctrl+H traces; -1 -> none
         public TracePreparation? CurvePreparation { get; private set; } // cost map of the traced curve, kept for the next anchor; null -> not traced
         public IReadOnlyList<(double AzimuthDeg, double RadiusPx)> Anchors { get; private set; } = new List<(double AzimuthDeg, double RadiusPx)>(); // replaced, never changed
+        public IReadOnlyList<(double AzimuthDeg, double RadiusPx)> AutoTips { get; private set; } = new List<(double AzimuthDeg, double RadiusPx)>(); // null tips the tracer pinned by itself; replaced with the anchors
         public event Action<(double AzimuthDeg, double RadiusPx)>? AnchorClicked; // a click on the locked diagram of a traced curve
         public InterpolationMode InterpolationMode
         {
@@ -603,6 +604,13 @@ namespace AntennaReader
                     (double x, double y) = curveCalibration.ToImagePoint(azimuthDeg, radiusPx);
                     dc.DrawEllipse(null, anchorPen, new Point(x + this._bgDrawX, y + this._bgDrawY), 2.0, 2.0);
                 }
+                // and the tips the tracer pinned by itself: thin cyan rings, so the user sees where a null was followed to its end
+                Pen tipPen = new Pen(Brushes.Cyan, 0.6);
+                foreach ((double azimuthDeg, double radiusPx) in this.AutoTips)
+                {
+                    (double x, double y) = curveCalibration.ToImagePoint(azimuthDeg, radiusPx);
+                    dc.DrawEllipse(null, tipPen, new Point(x + this._bgDrawX, y + this._bgDrawY), 2.0, 2.0);
+                }
             }
 
             // remove all transforms
@@ -728,6 +736,7 @@ namespace AntennaReader
                 this._endPoint,
                 this.measurements,
                 this.Anchors,
+                this.AutoTips,
                 this._isLocked,
                 this.Setting
             );
@@ -757,6 +766,7 @@ namespace AntennaReader
                this._endPoint,
                this.measurements,
                this.Anchors,
+               this.AutoTips,
                this._isLocked,
                this.Setting
             );
@@ -769,6 +779,7 @@ namespace AntennaReader
             this._endPoint = prevState.EndPoint;
             this.measurements = new Dictionary<int, (double, Point)>(prevState.Measurements);
             this.Anchors = new List<(double AzimuthDeg, double RadiusPx)>(prevState.Anchors);
+            this.AutoTips = new List<(double AzimuthDeg, double RadiusPx)>(prevState.AutoTips);
             this._isLocked = prevState.IsLocked;
             this.Setting = prevState.Setting.Clone();
             this._UpdateMeasurements();
@@ -797,6 +808,7 @@ namespace AntennaReader
                this._endPoint,
                this.measurements,
                this.Anchors,
+               this.AutoTips,
                this._isLocked,
                this.Setting
             );
@@ -808,6 +820,7 @@ namespace AntennaReader
             this._endPoint = nextState.EndPoint;
             this.measurements = new Dictionary<int, (double, Point)>(nextState.Measurements);
             this.Anchors = new List<(double AzimuthDeg, double RadiusPx)>(nextState.Anchors);
+            this.AutoTips = new List<(double AzimuthDeg, double RadiusPx)>(nextState.AutoTips);
             this._isLocked = nextState.IsLocked;
             this.Setting = nextState.Setting.Clone();
             this._UpdateMeasurements();
@@ -991,6 +1004,7 @@ namespace AntennaReader
             this.CurveStrokeIndex = curveStrokeIndex;
             this.CurvePreparation = null;
             this.Anchors = new List<(double AzimuthDeg, double RadiusPx)>();
+            this.AutoTips = new List<(double AzimuthDeg, double RadiusPx)>();
             InvalidateVisual();
         }
         #endregion
@@ -1012,14 +1026,17 @@ namespace AntennaReader
 
         #region Helper Function (Set Traced Curve)
         /// <summary>
-        /// the 360 traced dB values, the anchors the tracer enforced and its cost map for the next anchor, as one undo state
+        /// the 360 traced dB values, the anchors the tracer enforced, the tips it pinned by itself and its cost map for the next anchor,
+        /// as one undo state
         /// </summary>
-        public void SetTracedCurve(Dictionary<int, double> angleDb, IReadOnlyList<(double AzimuthDeg, double RadiusPx)> anchors, TracePreparation preparation)
+        public void SetTracedCurve(Dictionary<int, double> angleDb, IReadOnlyList<(double AzimuthDeg, double RadiusPx)> anchors,
+                                   IReadOnlyList<(double AzimuthDeg, double RadiusPx)> autoTips, TracePreparation preparation)
         {
-            // 1. values first: SetMeasurements saves the undo state with the previous anchors
+            // 1. values first: SetMeasurements saves the undo state with the previous anchors and tips
             this.SetMeasurements(angleDb);
-            // 2. anchors and cost map
+            // 2. anchors, tips and cost map
             this.Anchors = new List<(double AzimuthDeg, double RadiusPx)>(anchors);
+            this.AutoTips = new List<(double AzimuthDeg, double RadiusPx)>(autoTips);
             this.CurvePreparation = preparation;
         }
         #endregion
@@ -1185,6 +1202,7 @@ namespace AntennaReader
             this.measurements.Clear();
             this._interpolatedMeasurements.Clear();
             this.Anchors = new List<(double AzimuthDeg, double RadiusPx)>();
+            this.AutoTips = new List<(double AzimuthDeg, double RadiusPx)>();
             // update visuals
             InvalidateVisual();
         }
