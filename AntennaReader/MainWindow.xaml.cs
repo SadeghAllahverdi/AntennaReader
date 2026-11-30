@@ -91,6 +91,7 @@ namespace AntennaReader
             CommandBindings.Add(new CommandBinding(OpenPreferencesCommand, OpenPreferences_Click));
 
             scalePanel.Applied += ScalePanel_Applied;
+            scalePanel.IsVisibleChanged += ScalePanel_IsVisibleChanged;
             drawingCanvas.AnchorClicked += DrawingCanvas_AnchorClicked;
         }
         #endregion
@@ -207,6 +208,17 @@ namespace AntennaReader
             {
                 ApplyDetectedScale(calibration, scalePanel.Scale, scalePanel.CurveStrokeIndex);
             }
+        }
+        #endregion
+
+        #region Helper Function -> Scale Panel Is Visible Changed
+        /// <summary>
+        /// while the scale panel is open the canvas marks the two rings it asks about
+        /// </summary>
+        private void ScalePanel_IsVisibleChanged(object sender, DependencyPropertyChangedEventArgs e)
+        {
+            drawingCanvas.ScaleGrid = scalePanel.IsVisible ? scalePanel.CurrentGrid : null;
+            drawingCanvas.InvalidateVisual();
         }
         #endregion
 

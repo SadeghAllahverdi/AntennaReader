@@ -23,15 +23,15 @@
 
             <TextBlock Grid.Row="0" Grid.ColumnSpan="2" Text="Diagram Scale" Style="{StaticResource HeaderLabel}"/>
             <TextBlock Grid.Row="1" Grid.ColumnSpan="2" TextWrapping="Wrap" Margin="0,0,0,8"
-                       Text="Which numbers belong to the outermost ring and to the next ring inward? You can zoom and move the ellipse meanwhile."/>
+                       Text="Which numbers belong to the two magenta rings? You can zoom and move the ellipse meanwhile."/>
             <TextBlock Grid.Row="2" Grid.ColumnSpan="2" x:Name="HintText" Style="{StaticResource HintText}" TextWrapping="Wrap" Margin="0,0,0,8"/>
             <TextBlock Grid.Row="3" Grid.ColumnSpan="2" x:Name="WarningText" Foreground="DarkRed" TextWrapping="Wrap" Margin="0,0,0,8" Visibility="Collapsed"/>
 
-            <TextBlock Grid.Row="4" Grid.Column="0" Text="Outermost ring:" Style="{StaticResource FormLabel}"/>
+            <TextBlock Grid.Row="4" Grid.Column="0" Text="Outer magenta ring:" Style="{StaticResource FormLabel}"/>
             <TextBox Grid.Row="4" Grid.Column="1" x:Name="OuterBox" Style="{StaticResource StandardInput}" TextChanged="RingLabels_TextChanged"
                      ToolTip="often not printed: 0 for dB, 1 for field strength"/>
 
-            <TextBlock Grid.Row="5" Grid.Column="0" Text="Next ring inward:" Style="{StaticResource FormLabel}"/>
+            <TextBlock Grid.Row="5" Grid.Column="0" Text="Inner magenta ring:" Style="{StaticResource FormLabel}"/>
             <TextBox Grid.Row="5" Grid.Column="1" x:Name="NextBox" Style="{StaticResource StandardInput}" TextChanged="RingLabels_TextChanged"
                      ToolTip="for example -1, 2 or 0.9"/>
 

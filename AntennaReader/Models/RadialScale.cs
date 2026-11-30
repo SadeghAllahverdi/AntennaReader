@@ -161,12 +161,19 @@ namespace AntennaReader.Models
                 Func<double, double> logRing = r => rZero * Math.Pow(10.0, -Math.Round(-20.0 * Math.Log10(r / rZero)) / 20.0); // nearest whole-dB ring
                 (double rOuterFit, double spacing) = EquidistantLattice(rings, tolerance);
                 Func<double, double> linearRing = r => rOuterFit - Math.Round((rOuterFit - r) / spacing) * spacing;
-                bool logFitsNext = Math.Abs(rZero * Math.Pow(10.0, -nextDb / 20.0) - r1) <= tolerance;
-                int logFits = logFitsNext ? rings.Count(r => Math.Abs(r - logRing(r)) <= tolerance) : 0;
-                int linearFits = rings.Count(r => Math.Abs(r - linearRing(r)) <= tolerance);
-                if (logFits > linearFits)
+                // only rings whose whole-dB neighbours are clearly apart count: near the centre every radius is close to a whole dB
+                List<double> clearRings = rings.Where(r => r * (1.0 - Math.Pow(10.0, -1.0 / 20.0)) > 4.0 * tolerance).ToList();
+                double logNext = rZero * Math.Pow(10.0, -nextDb / 20.0); // where the second number puts its ring on a logarithmic grid
+                int logFits = clearRings.Count(r => Math.Abs(r - logRing(r)) <= tolerance);
+                int linearFits = clearRings.Count(r => Math.Abs(r - linearRing(r)) <= tolerance);
+                if (logFits > linearFits || (logFits == linearFits && Math.Abs(logNext - r1) <= tolerance))
                 {
                     ReportOffGrid(rings, logRing, tolerance, problems);
+                    if (!rings.Any(r => Math.Abs(r - logNext) <= tolerance))
+                    {
+                        problems.Add($"no ring was found at {nextDb:g} dB; the next ring that was found reads " +
+                                     $"{-20.0 * Math.Log10(r1 / rZero):0.#} dB: check that this is its printed number");
+                    }
                     if (outerDb != 0)
                     {
                         problems.Add($"the outer ring is labelled {outerLabel:g} dB, not 0; 0 dB was placed at {rZero:F1} px");
@@ -174,7 +181,9 @@ namespace AntennaReader.Models
                     return new RadialScale(ScaleLaw.Field, rZero);
                 }
                 ReportOffGrid(rings, linearRing, tolerance, problems);
-                return new RadialScale(ScaleLaw.DbLinear, rOuterFit, rOuterFit - spacing, outerDb, nextDb);
+                // the second number belongs to ring r1, also when a ring between r0 and r1 was not found
+                double steps = Math.Max(1.0, Math.Round((rOuterFit - r1) / spacing));
+                return new RadialScale(ScaleLaw.DbLinear, rOuterFit, rOuterFit - steps * spacing, outerDb, nextDb);
             }
 
             // 4. anything else: assume 0 dB at the outer ring, not checked against the rings

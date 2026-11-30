@@ -128,6 +128,7 @@ namespace AntennaReader
         public IReadOnlyList<(double AzimuthDeg, double RadiusPx)> Anchors { get; private set; } = new List<(double AzimuthDeg, double RadiusPx)>(); // replaced, never changed
         public IReadOnlyList<(double AzimuthDeg, double RadiusPx)> AutoTips { get; private set; } = new List<(double AzimuthDeg, double RadiusPx)>(); // null tips the tracer pinned by itself; replaced with the anchors
         public event Action<(double AzimuthDeg, double RadiusPx)>? AnchorClicked; // a click on the locked diagram of a traced curve
+        public Func<GridCalibration>? ScaleGrid { get; set; } // set while the scale panel is open: the grid whose two outer rings it asks about
         public InterpolationMode InterpolationMode
         {
             get
@@ -528,8 +529,19 @@ namespace AntennaReader
                 // draw label
                 dc.DrawText(text, new Point(tx - text.Width / 2, ty - text.Height / 2));
             }
+            // while the scale panel is open: only the two rings it asks about, so the user reads the numbers off the right ones
+            if (this.ScaleGrid != null)
+            {
+                GridCalibration grid = this.ScaleGrid();
+                Pen askedPen = new Pen(Brushes.Magenta, 1.5);
+                for (int i = 0; i < Math.Min(2, grid.RingRadiiY.Count); i++)
+                {
+                    dc.DrawEllipse(null, askedPen, center, grid.RingRadiiX[i], grid.RingRadiiY[i]);
+                }
+            }
             // draw contour lines and labels: the detected grid rings if the scale came from them, else from drawing canvas setting
-            foreach (double cr in (this._detectedRingsDb.Count > 0) ? this._detectedRingsDb : Setting.GetContours())
+            List<double> contours = (this._detectedRingsDb.Count > 0) ? this._detectedRingsDb : Setting.GetContours();
+            foreach (double cr in (this.ScaleGrid != null) ? new List<double>() : contours)
             {
                 // calculate rx and ry based on contour value
                 double r = this.DistanceFromDb(cr);

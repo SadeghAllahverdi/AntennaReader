@@ -18,8 +18,8 @@ namespace AntennaReader
     public partial class ScalePanel : UserControl
     {
         #region Attributes
-        private Func<GridCalibration>? _currentGrid;              // the detected grid with the user's current ellipse as outer ring
-        public GridCalibration? Calibration => this._currentGrid?.Invoke(); // the grid the scale is for, read at every check
+        public Func<GridCalibration>? CurrentGrid { get; private set; }    // the detected grid with the user's current ellipse as outer ring
+        public GridCalibration? Calibration => this.CurrentGrid?.Invoke(); // the grid the scale is for, read at every check
         public RadialScale? Scale { get; private set; }          // set when both numbers can be read
         public int CurveStrokeIndex { get; private set; } = -1;  // index into the calibration's ColourStrokes of the curve to trace; -1 -> none
         public event Action? Applied;                            // the user accepted the scale (and the curve)
@@ -44,7 +44,7 @@ namespace AntennaReader
             const double CurveSureCoverage = 0.5; // pre-selected: the only one offered, on at least half the circle (a scan's paper tint reached 43 %)
 
             // 1. fresh state
-            this._currentGrid = currentGrid;
+            this.CurrentGrid = currentGrid;
             this.Scale = null;
             this.CurveStrokeIndex = -1;
             OuterBox.Text = string.Empty;
