@@ -1,4 +1,6 @@
-﻿using OpenCvSharp;
+﻿using System;
+using System.Runtime.InteropServices;
+using OpenCvSharp;
 
 namespace AntennaReader.Services
 {
@@ -28,6 +30,92 @@ namespace AntennaReader.Services
                 image.CopyTo(imageBgr);
             }
             return imageBgr;
+        }
+        #endregion
+
+        #region Helper Function (Components)
+        /// <summary>
+        /// 8-connected pieces of a square mask: count (label 0 = background), label per pixel, stats [label * 5 + ConnectedComponentsTypes]
+        /// </summary>
+        public static (int Count, int[] Labels, int[] Stats) Components(byte[] mask, int size)
+        {
+            using Mat maskMat = MaskMat(mask, size);
+            using Mat labels = new Mat();
+            using Mat stats = new Mat();
+            using Mat centroids = new Mat();
+            int count = Cv2.ConnectedComponentsWithStats(image: maskMat, labels: labels, stats: stats, centroids: centroids,
+                                                         connectivity: PixelConnectivity.Connectivity8, ltype: MatType.CV_32S);
+            int[] labelValues = new int[mask.Length];
+            int[] statValues = new int[count * 5];
+            Marshal.Copy(labels.Data, labelValues, 0, labelValues.Length);
+            Marshal.Copy(stats.Data, statValues, 0, statValues.Length);
+            return (count, labelValues, statValues);
+        }
+        #endregion
+
+        #region Helper Function (Mask Mat)
+        /// <summary>
+        /// square mask -> new 8-bit Mat with the same pixels. the caller disposes it
+        /// </summary>
+        public static Mat MaskMat(byte[] mask, int size)
+        {
+            Mat mat = new Mat(size, size, MatType.CV_8UC1);
+            Marshal.Copy(mask, 0, mat.Data, mask.Length);
+            return mat;
+        }
+        #endregion
+
+        #region Helper Function (Polar Unwrap)
+        /// <summary>
+        /// float image of the working frame sampled bilinearly at radius r = 0 .. rows - 1 working px and azimuth j * 360 / columnCount deg,
+        /// [j * rows + r]; outside the image -> borderValue (port of trace._unwrap with the polar maps of trace._frame)
+        /// </summary>
+        public static float[] PolarUnwrap(Mat image, int half, int rows, int columnCount, float borderValue)
+        {
+            // 1. x = half + r sin(azimuth), y = half - r cos(azimuth), OpenCV pixel-centre coordinates
+            float[] mapX = new float[columnCount * rows];
+            float[] mapY = new float[columnCount * rows];
+            for (int j = 0; j < columnCount; j++)
+            {
+                double azimuth = j * 360.0 / columnCount * (Math.PI / 180.0);
+                double sin = Math.Sin(azimuth);
+                double cos = Math.Cos(azimuth);
+                for (int r = 0; r < rows; r++)
+                {
+                    mapX[j * rows + r] = (float)(half + r * sin - 0.5);
+                    mapY[j * rows + r] = (float)(half - r * cos - 0.5);
+                }
+            }
+
+            // 2. one remap
+            using Mat matX = new Mat(columnCount, rows, MatType.CV_32FC1);
+            using Mat matY = new Mat(columnCount, rows, MatType.CV_32FC1);
+            using Mat polar = new Mat();
+            Marshal.Copy(mapX, 0, matX.Data, mapX.Length);
+            Marshal.Copy(mapY, 0, matY.Data, mapY.Length);
+            Cv2.Remap(src: image, dst: polar, map1: matX, map2: matY, interpolation: InterpolationFlags.Linear,
+                      borderMode: BorderTypes.Constant, borderValue: new Scalar(borderValue));
+            float[] values = new float[mapX.Length];
+            Marshal.Copy(polar.Data, values, 0, values.Length);
+            return values;
+        }
+        #endregion
+
+        #region Helper Function (Percentile)
+        /// <summary>
+        /// q-th percentile with linear interpolation, like np.percentile; q = 50 is the median
+        /// </summary>
+        public static double Percentile(double[] values, double q)
+        {
+            double[] sorted = (double[])values.Clone();
+            Array.Sort(sorted);
+            double index = q / 100.0 * (sorted.Length - 1);
+            int below = (int)Math.Floor(index);
+            int above = Math.Min(below + 1, sorted.Length - 1);
+            double t = index - below;
+            double difference = sorted[above] - sorted[below];
+            // numpy interpolates from the nearer of the two values
+            return (t >= 0.5) ? sorted[above] - difference * (1 - t) : sorted[below] + difference * t;
         }
         #endregion
     }

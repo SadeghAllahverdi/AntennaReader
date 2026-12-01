@@ -21,7 +21,7 @@ namespace AntennaReader
         public Func<GridCalibration>? CurrentGrid { get; private set; }    // the detected grid with the user's current ellipse as outer ring
         public GridCalibration? Calibration => this.CurrentGrid?.Invoke(); // the grid the scale is for, read at every check
         public RadialScale? Scale { get; private set; }          // set when both numbers can be read
-        public int CurveStrokeIndex { get; private set; } = -1;  // index into the calibration's ColourStrokes of the curve to trace; -1 -> none
+        public int CurveStrokeIndex { get; private set; } = GridCalibration.DarkCurve; // the curve to trace: index into the calibration's ColourStrokes or DarkCurve
         public event Action? Applied;                            // the user accepted the scale (and the curve)
         #endregion
 
@@ -46,7 +46,7 @@ namespace AntennaReader
             // 1. fresh state
             this.CurrentGrid = currentGrid;
             this.Scale = null;
-            this.CurveStrokeIndex = -1;
+            this.CurveStrokeIndex = GridCalibration.DarkCurve;
             OuterBox.Text = string.Empty;
             NextBox.Text = string.Empty;
             CheckText.Text = string.Empty;
@@ -63,7 +63,7 @@ namespace AntennaReader
             WarningText.Text = string.Join("\n", outerRingWarnings);
             WarningText.Visibility = (outerRingWarnings.Count > 0) ? Visibility.Visible : Visibility.Collapsed;
 
-            // 3. curves: the coloured lines that go round much of the plot, plus the black line
+            // 3. curves: the coloured lines that go round much of the plot, plus the black line; no coloured line -> the black line, not asked
             List<int> curves = Enumerable.Range(0, calibration.ColourStrokes.Count)
                 .Where(i => calibration.ColourStrokes[i].AngularCoverage >= CurveMinCoverage)
                 .ToList();
@@ -74,7 +74,7 @@ namespace AntennaReader
                     ColourStroke stroke = calibration.ColourStrokes[i];
                     CurveBox.Items.Add(new ComboBoxItem { Content = $"{stroke.Name} line ({100 * stroke.AngularCoverage:0} % of the circle)", Tag = i });
                 }
-                CurveBox.Items.Add(new ComboBoxItem { Content = "black or grey line", Tag = -1 });
+                CurveBox.Items.Add(new ComboBoxItem { Content = "black or grey line", Tag = GridCalibration.DarkCurve });
                 CurveLabel.Visibility = Visibility.Visible;
                 CurveBox.Visibility = Visibility.Visible;
                 if (curves.Count == 1 && calibration.ColourStrokes[curves[0]].AngularCoverage >= CurveSureCoverage)
@@ -153,11 +153,11 @@ namespace AntennaReader
 
         #region Selection Changed -> Curve
         /// <summary>
-        /// the curve the user picked (the black line is -1)
+        /// the curve the user picked
         /// </summary>
         private void CurveBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
         {
-            this.CurveStrokeIndex = (CurveBox.SelectedItem is ComboBoxItem item && item.Tag is int strokeIndex) ? strokeIndex : -1;
+            this.CurveStrokeIndex = (CurveBox.SelectedItem is ComboBoxItem item && item.Tag is int strokeIndex) ? strokeIndex : GridCalibration.DarkCurve;
             UpdateApplyButton();
         }
         #endregion

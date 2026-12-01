@@ -8,8 +8,8 @@ using OpenCvSharp;
 namespace AntennaReader.Services
 {
     /// <summary>
-    /// Traces the closed pattern curve of one coloured stroke of a polar plot: cost map, closed-path dynamic programme, sub-pixel radius.
-    /// Port of the colour-candidate path of engine/antenna_engine/trace.py (trace_curve with null tips, without checks). Frames:
+    /// Traces the closed pattern curve of a polar plot, a coloured stroke or the dark line: cost map, closed-path dynamic programme, sub-pixel radius.
+    /// Port of engine/antenna_engine/trace.py (trace_curve with null tips, without checks; the grid model of a dark line is in DarkCurveService). Frames:
     /// - straightened: the grid's x/y aspect and rotation removed, centre kept; distance = plot radius in original px, angle = azimuth;
     /// - working: the straightened frame enlarged k times, a square of 2 * half px around the centre, made by one warp;
     /// - polar: column j = azimuth j / 10 deg, row r = radius r working px, stored column by column [j * rows + r].
@@ -18,7 +18,7 @@ namespace AntennaReader.Services
     public static class CurveTracerService
     {
         #region Attributes
-        private const int ColumnCount = 3600;      // polar columns of 0.1 deg
+        internal const int ColumnCount = 3600;     // polar columns of 0.1 deg
         private const double InnerFraction = 0.01; // rows below this * R0 are blocked; anchors are clamped to them
         private const float CostPaper = 1.0f;      // cost of paper, and outside the image
         private const double CurveInkCost = 0.01 + 0.03 + 1e-3; // curve cost at the stroke edge, plus 0.001: at or below it a row is curve ink
@@ -42,28 +42,28 @@ namespace AntennaReader.Services
 
         #region Helper Function (Prepare Trace)
         /// <summary>
-        /// polar cost map of calibration.ColourStrokes[colourStrokeIndex] in an 8-bit grey, BGR or BGRA image, made once per image,
-        /// grid centre and curve; every anchor click reuses it (port of trace._prepare for colour candidates)
+        /// polar cost map of calibration.ColourStrokes[curveStrokeIndex], or of the dark line for GridCalibration.DarkCurve, in an 8-bit
+        /// grey, BGR or BGRA image, made once per image, grid centre and curve; every anchor click reuses it (port of trace._prepare)
         /// </summary>
-        public static TracePreparation PrepareTrace(Mat image, GridCalibration calibration, int colourStrokeIndex)
+        public static TracePreparation PrepareTrace(Mat image, GridCalibration calibration, int curveStrokeIndex)
         {
-            // 1. a plot and a colour stroke to trace
+            // 1. a plot and a curve to trace
             if (!calibration.Found || calibration.RingRadiiY.Count == 0)
             {
                 throw new ArgumentException("the calibration has no plot (no rings found)");
             }
-            if (colourStrokeIndex < 0 || colourStrokeIndex >= calibration.ColourStrokes.Count)
+            if (curveStrokeIndex < GridCalibration.DarkCurve || curveStrokeIndex >= calibration.ColourStrokes.Count)
             {
-                throw new ArgumentOutOfRangeException(nameof(colourStrokeIndex), $"the calibration has no colour stroke {colourStrokeIndex}");
+                throw new ArgumentOutOfRangeException(nameof(curveStrokeIndex), $"the calibration has no colour stroke {curveStrokeIndex}");
             }
 
-            // 2. working frame -> polar cost map of the stroke
+            // 2. working frame -> polar cost map of the curve
             using Mat imageBgr = NumericHelpers.AsBgr(image);
             using Mat work = new Mat();
             (int k, int half, int rows) = Frame(imageBgr, calibration, work);
             double rOuterWork = k * calibration.RingRadiiY[0];
             (double[] cost, double strokeWidth, List<(int Column, double AzimuthDeg, double Row)> tipCandidates) =
-                CostMap(work, k, half, rows, rOuterWork, calibration.ColourStrokes[colourStrokeIndex].MeanRgb);
+                CostMap(work, k, half, rows, rOuterWork, calibration, curveStrokeIndex);
             return new TracePreparation
             {
                 Calibration = calibration,
@@ -203,7 +203,7 @@ namespace AntennaReader.Services
         #region Helper Function (Frame)
         /// <summary>
         /// warps the image once into the working frame: straightened, enlarged k times (cubic), white outside the image; the rows reach
-        /// a cut-off ring arc beyond the outer ring (port of trace._frame with trace._extra_rings). returns k, the half size and the rows
+        /// a cut-off ring arc beyond the outer ring (port of trace._frame). returns k, the half size and the rows
         /// </summary>
         private static (int K, int Half, int Rows) Frame(Mat imageBgr, GridCalibration calibration, Mat work)
         {
@@ -212,14 +212,13 @@ namespace AntennaReader.Services
             const int MaxUpscale = 6;                // ... by at most this factor
             const double MaxWorkPixels = 30e6;       // ... and to at most this many working pixels
             const double PadFraction = 0.03;         // rows beyond the outermost ring, fraction of its radius
-            const double OuterSearchMax = 1.3;       // a ring arc outside the outer ring within this * R0 extends the search
 
             // 1. enlargement and polar rows
             double r0 = calibration.RingRadiiY[0];
             double rSearch = r0;
-            foreach (OuterRingInk ink in calibration.RingInkBeyondOuter)
+            foreach (double radius in ExtraRings(calibration))
             {
-                if (ink.Radius <= OuterSearchMax * r0) rSearch = Math.Max(rSearch, ink.Radius);
+                rSearch = Math.Max(rSearch, radius);
             }
             int k = 1;
             if (r0 < UpscaleBelowRadius)
@@ -262,20 +261,28 @@ namespace AntennaReader.Services
         }
         #endregion
 
+        #region Helper Function (Extra Rings)
+        /// <summary>
+        /// radii of ring arcs outside the outermost detected ring, such as a cut-off 0 dB ring (port of trace._extra_rings): the curve can
+        /// reach them, and they are grid, not curve
+        /// </summary>
+        internal static List<double> ExtraRings(GridCalibration calibration)
+        {
+            const double OuterSearchMax = 1.3; // within this * R0
+
+            double r0 = calibration.RingRadiiY[0];
+            return calibration.RingInkBeyondOuter.Select(ink => ink.Radius).Where(radius => radius > r0 && radius <= OuterSearchMax * r0).ToList();
+        }
+        #endregion
+
         #region Helper Function (Cost Map)
         /// <summary>
-        /// polar cost of a colour candidate, the stroke width of its ink and its tip candidates (port of the colour branch of
-        /// trace._prepare and of trace._build_cost, which has no grid model, bridges or blobs for it): curve ink cheap, cheapest on its
-        /// centre line; other ink cheap to cross; paper expensive
+        /// polar cost of a curve, the stroke width of its ink and its tip candidates (port of trace._prepare): the curve's ink, the ink that
+        /// is only cheap to cross and, for a dark curve, the solid grid, put together by BuildCost
         /// </summary>
-        private static (double[] Cost, double StrokeWidth, List<(int Column, double AzimuthDeg, double Row)> TipCandidates) CostMap(Mat work, int k, int half, int rows, double rOuterWork, int[] meanRgb)
+        private static (double[] Cost, double StrokeWidth, List<(int Column, double AzimuthDeg, double Row)> TipCandidates) CostMap(Mat work, int k, int half, int rows, double rOuterWork, GridCalibration calibration, int curveStrokeIndex)
         {
-            const int ChromaColoured = 30;      // max - min channel from which a pixel counts as coloured
-            const double SpeckArea = 0.5;       // curve pieces smaller than this * stroke width^2 (and than 4 px) are specks
-            const float CostOtherInk = 0.30f;   // dark ink, other colours, text
-            const float CostCurve0 = 0.01f;     // curve cost = CostCurve0 + CostCurve1 / dt^2, dt = distance to the stroke edge ...
-            const float CostCurve1 = 0.03f;     // ... so 0.04 at the edge and less towards the centre line
-            const double HubStrokeWidths = 3.0; // within this many stroke widths of the centre curve ink costs CostOtherInk
+            const int ChromaColoured = 30; // max - min channel from which a pixel counts as coloured
 
             // 1. every working pixel: chroma, OpenCV hue, grey, inside the disc of radius rows
             int size = 2 * half;
@@ -328,43 +335,97 @@ namespace AntennaReader.Services
                 dark[i] = disc[i] && !coloured[i] && grey[i] < otsu;
             }
 
-            // 3. curve ink: the candidate's colour without text fringes, and its stroke width
-            byte[] curve = DropTextFringes(ColourMask(chroma, hue, disc, meanRgb), dark, size, k, rOuterWork);
+            // 3. the curve's ink and its stroke width; dark ink that is not curve is cheap to cross for a coloured curve and paper for the
+            //    dark one (dotted grid, text)
+            bool isDark = curveStrokeIndex == GridCalibration.DarkCurve;
+            byte[] curve = isDark
+                ? DarkCurveService.KeepLongRuns(dark, size, rOuterWork)
+                : DropTextFringes(ColourMask(chroma, hue, disc, calibration.ColourStrokes[curveStrokeIndex].MeanRgb), dark, size, k, rOuterWork);
             double strokeWidth = StrokeWidth(curve, size);
+            bool[] ink = new bool[size * size];
+            for (int i = 0; i < ink.Length; i++)
+            {
+                ink[i] = coloured[i] || curve[i] != 0 || (dark[i] && !isDark);
+            }
 
-            // 4. curve ink without specks, and its distance to the stroke edge
-            (_, int[] labels, int[] stats) = Components(curve, size);
+            // 4. the solid grid in a dark curve's ink -> cost
+            bool[]? grid = isDark ? DarkCurveService.StructuralGrid(curve, half, rows, k, rOuterWork, calibration, strokeWidth) : null;
+            (double[] cost, List<(int Column, double AzimuthDeg, double Row)> tipCandidates) = BuildCost(curve, ink, grid, half, rows, rOuterWork, strokeWidth);
+            return (cost, strokeWidth, tipCandidates);
+        }
+        #endregion
+
+        #region Helper Function (Build Cost)
+        /// <summary>
+        /// polar cost and tip candidates (port of trace._build_cost): curve ink cheap, cheapest on its centre line; other ink cheap to cross;
+        /// paper expensive. grid: the solid grid in a dark curve's ink; null for a coloured curve -> no grid, bridges and blobs
+        /// </summary>
+        private static (double[] Cost, List<(int Column, double AzimuthDeg, double Row)> TipCandidates) BuildCost(byte[] curve, bool[] ink, bool[]? grid, int half, int rows, double rOuterWork, double strokeWidth)
+        {
+            const double SpeckArea = 0.5;       // curve pieces smaller than this * stroke width^2 (and than 4 px) are specks
+            const float CostOtherInk = 0.30f;   // solid grid, other colours, text
+            const float CostBridge = 0.05f;     // grid pixels under which a dark curve goes on
+            const float CostBlob = 0.07f;       // pieces of a dark curve's ink as small as labels
+            const float CostCurve0 = 0.01f;     // curve cost = CostCurve0 + CostCurve1 / dt^2, dt = distance to the stroke edge ...
+            const float CostCurve1 = 0.03f;     // ... so 0.04 at the edge and less towards the centre line
+            const double HubStrokeWidths = 3.0; // within this many stroke widths of the centre curve ink costs CostOtherInk
+
+            // 1. curve ink without the grid and without specks, and its distance to the stroke edge
+            int size = 2 * half;
+            byte[] offGrid = (byte[])curve.Clone();
+            for (int i = 0; i < offGrid.Length && grid != null; i++)
+            {
+                if (grid[i]) offGrid[i] = 0;
+            }
+            (_, int[] labels, int[] stats) = NumericHelpers.Components(offGrid, size);
             double minArea = Math.Max(4.0, SpeckArea * strokeWidth * strokeWidth);
             byte[] kept = new byte[size * size];
-            for (int i = 0; i < curve.Length; i++)
+            for (int i = 0; i < kept.Length; i++)
             {
-                if (curve[i] != 0 && stats[labels[i] * 5 + (int)ConnectedComponentsTypes.Area] >= minArea) kept[i] = 255;
+                if (offGrid[i] != 0 && stats[labels[i] * 5 + (int)ConnectedComponentsTypes.Area] >= minArea) kept[i] = 255;
             }
-            using Mat keptMat = MaskMat(kept, size);
+            using Mat keptMat = NumericHelpers.MaskMat(kept, size);
             using Mat distanceMat = new Mat();
             Cv2.DistanceTransform(src: keptMat, dst: distanceMat, distanceType: DistanceTypes.L2, maskSize: DistanceTransformMasks.Mask5);
             float[] distance = new float[size * size];
             Marshal.Copy(distanceMat.Data, distance, 0, distance.Length);
 
-            // 5. cartesian cost (float, as the Python)
+            // 2. dark curve: where it goes on under the grid, and its pieces as small as labels; the rest of its ink are the strokes
+            bool[] bridge = (grid != null) ? DarkCurveService.Bridges(kept, grid, size, strokeWidth) : new bool[size * size];
+            bool[] blob = (grid != null) ? DarkCurveService.Blobs(kept, bridge, size, rOuterWork) : new bool[size * size];
+            byte[] strokes = new byte[size * size];
+            for (int i = 0; i < strokes.Length; i++)
+            {
+                if (!blob[i]) strokes[i] = kept[i];
+            }
+
+            // 3. cartesian cost (float, as the Python)
             float[] cartesian = new float[size * size];
             for (int i = 0; i < cartesian.Length; i++)
             {
-                if (kept[i] != 0)
+                if (strokes[i] != 0)
                 {
                     float edge = Math.Max(distance[i], 1.0f);
                     cartesian[i] = CostCurve0 + CostCurve1 / (edge * edge);
                 }
+                else if (blob[i])
+                {
+                    cartesian[i] = CostBlob;
+                }
+                else if (bridge[i])
+                {
+                    cartesian[i] = CostBridge;
+                }
                 else
                 {
-                    cartesian[i] = (dark[i] || coloured[i] || curve[i] != 0) ? CostOtherInk : CostPaper;
+                    cartesian[i] = ink[i] ? CostOtherInk : CostPaper;
                 }
             }
 
-            // 6. polar cost: at the hub, where lobes meet, ink is only cheap to cross (else a path round the centre would win); centre blocked
+            // 4. polar cost: at the hub, where lobes meet, ink is only cheap to cross (else a path round the centre would win); centre blocked
             using Mat cartesianMat = new Mat(size, size, MatType.CV_32FC1);
             Marshal.Copy(cartesian, 0, cartesianMat.Data, cartesian.Length);
-            float[] polar = PolarUnwrap(cartesianMat, half, rows, CostPaper);
+            float[] polar = NumericHelpers.PolarUnwrap(cartesianMat, half, rows, ColumnCount, CostPaper);
             int hubRows = (int)Math.Round(HubStrokeWidths * strokeWidth);
             int blockedRows = (int)Math.Round(InnerFraction * rOuterWork);
             double[] cost = new double[polar.Length];
@@ -375,13 +436,8 @@ namespace AntennaReader.Services
                 cost[index] = (row < blockedRows) ? 4 * CostPaper : value;
             }
 
-            // 7. tip candidates: dead ends of the curve ink that end in paper (any ink, also the candidate's own specks, is not paper)
-            bool[] ink = new bool[size * size];
-            for (int i = 0; i < ink.Length; i++)
-            {
-                ink[i] = dark[i] || coloured[i] || curve[i] != 0;
-            }
-            return (cost, strokeWidth, FindTips(kept, ink, size, half, rOuterWork, strokeWidth));
+            // 5. tip candidates: dead ends of the strokes that end in paper (any ink, also the curve's own specks, is not paper)
+            return (cost, FindTips(strokes, ink, size, half, rOuterWork, strokeWidth));
         }
         #endregion
 
@@ -524,14 +580,14 @@ namespace AntennaReader.Services
             const double BlobFraction = 0.075;     // ... and smaller than this * R0 are text fringes
 
             // 1. pieces of the colour mask, distance of every pixel to the nearest dark pixel
-            (int count, int[] labels, int[] stats) = Components(curve, size);
+            (int count, int[] labels, int[] stats) = NumericHelpers.Components(curve, size);
             if (count <= 1) return curve;
             byte[] notDark = new byte[dark.Length];
             for (int i = 0; i < dark.Length; i++)
             {
                 notDark[i] = dark[i] ? (byte)0 : (byte)255;
             }
-            using Mat notDarkMat = MaskMat(notDark, size);
+            using Mat notDarkMat = NumericHelpers.MaskMat(notDark, size);
             using Mat distanceMat = new Mat();
             Cv2.DistanceTransform(src: notDarkMat, dst: distanceMat, distanceType: DistanceTypes.L2, maskSize: DistanceTransformMasks.Mask3);
             float[] distance = new float[dark.Length];
@@ -633,74 +689,6 @@ namespace AntennaReader.Services
                 }
             }
             return result;
-        }
-        #endregion
-
-        #region Helper Function (Components)
-        /// <summary>
-        /// 8-connected pieces of a square mask: count (label 0 = background), label per pixel, stats [label * 5 + ConnectedComponentsTypes]
-        /// </summary>
-        private static (int Count, int[] Labels, int[] Stats) Components(byte[] mask, int size)
-        {
-            using Mat maskMat = MaskMat(mask, size);
-            using Mat labels = new Mat();
-            using Mat stats = new Mat();
-            using Mat centroids = new Mat();
-            int count = Cv2.ConnectedComponentsWithStats(image: maskMat, labels: labels, stats: stats, centroids: centroids,
-                                                         connectivity: PixelConnectivity.Connectivity8, ltype: MatType.CV_32S);
-            int[] labelValues = new int[mask.Length];
-            int[] statValues = new int[count * 5];
-            Marshal.Copy(labels.Data, labelValues, 0, labelValues.Length);
-            Marshal.Copy(stats.Data, statValues, 0, statValues.Length);
-            return (count, labelValues, statValues);
-        }
-        #endregion
-
-        #region Helper Function (Mask Mat)
-        /// <summary>
-        /// square mask -> new 8-bit Mat with the same pixels. the caller disposes it
-        /// </summary>
-        private static Mat MaskMat(byte[] mask, int size)
-        {
-            Mat mat = new Mat(size, size, MatType.CV_8UC1);
-            Marshal.Copy(mask, 0, mat.Data, mask.Length);
-            return mat;
-        }
-        #endregion
-
-        #region Helper Function (Polar Unwrap)
-        /// <summary>
-        /// float image of the working frame sampled bilinearly at radius r = 0 .. rows - 1 working px and azimuth j / 10 deg,
-        /// [j * rows + r]; outside the image -> borderValue (port of trace._unwrap with the polar maps of trace._frame)
-        /// </summary>
-        private static float[] PolarUnwrap(Mat image, int half, int rows, float borderValue)
-        {
-            // 1. x = half + r sin(azimuth), y = half - r cos(azimuth), OpenCV pixel-centre coordinates
-            float[] mapX = new float[ColumnCount * rows];
-            float[] mapY = new float[ColumnCount * rows];
-            for (int j = 0; j < ColumnCount; j++)
-            {
-                double azimuth = j * 360.0 / ColumnCount * (Math.PI / 180.0);
-                double sin = Math.Sin(azimuth);
-                double cos = Math.Cos(azimuth);
-                for (int r = 0; r < rows; r++)
-                {
-                    mapX[j * rows + r] = (float)(half + r * sin - 0.5);
-                    mapY[j * rows + r] = (float)(half - r * cos - 0.5);
-                }
-            }
-
-            // 2. one remap
-            using Mat matX = new Mat(ColumnCount, rows, MatType.CV_32FC1);
-            using Mat matY = new Mat(ColumnCount, rows, MatType.CV_32FC1);
-            using Mat polar = new Mat();
-            Marshal.Copy(mapX, 0, matX.Data, mapX.Length);
-            Marshal.Copy(mapY, 0, matY.Data, mapY.Length);
-            Cv2.Remap(src: image, dst: polar, map1: matX, map2: matY, interpolation: InterpolationFlags.Linear,
-                      borderMode: BorderTypes.Constant, borderValue: new Scalar(borderValue));
-            float[] values = new float[mapX.Length];
-            Marshal.Copy(polar.Data, values, 0, values.Length);
-            return values;
         }
         #endregion
 

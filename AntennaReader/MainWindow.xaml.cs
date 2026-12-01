@@ -610,11 +610,11 @@ namespace AntennaReader
 
         #region Helper Function -> Extract Curve SP
         /// <summary>
-        /// Ctrl+H: on a locked detected grid with a chosen colour curve the curve tracer through the anchors, else the shortest path
+        /// Ctrl+H: on a locked detected grid the curve tracer through the anchors, else the shortest path
         /// </summary>
         private void ExtractCurveSP(bool isDebug)
         {
-            if (drawingCanvas.CurveCalibration() != null && drawingCanvas.CurveStrokeIndex >= 0 && drawingCanvas.IsLocked)
+            if (drawingCanvas.CurveCalibration() != null && drawingCanvas.IsLocked)
             {
                 TraceDetectedCurve(drawingCanvas.Anchors, isDebug);
                 return;
@@ -635,7 +635,7 @@ namespace AntennaReader
 
         #region Helper Function -> Trace Detected Curve
         /// <summary>
-        /// traces the chosen colour curve of the detected grid through the anchors. the canvas is read here on the UI thread; the cost
+        /// traces the chosen curve of the detected grid through the anchors. the canvas is read here on the UI thread; the cost
         /// map (made once per image, curve and ellipse centre, then kept on the canvas) and the path are computed off it; the 360 values
         /// and the enforced anchors are set here again, as one undo state
         /// </summary>

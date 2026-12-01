@@ -123,7 +123,7 @@ namespace AntennaReader
         private Dictionary<int, double> _interpolatedMeasurements = new Dictionary<int, double>();
         private List<double> _detectedRingsDb = new List<double>(); // dB of the detected grid rings; empty -> the setting's contours are drawn
         public GridCalibration? DetectedGrid { get; private set; }      // grid found on the background image and confirmed with a scale; null -> none
-        public int CurveStrokeIndex { get; private set; } = -1;         // colour stroke of DetectedGrid that Ctrl+H traces; -1 -> none
+        public int CurveStrokeIndex { get; private set; } = GridCalibration.DarkCurve; // curve of DetectedGrid that Ctrl+H traces: a colour stroke or DarkCurve
         public TracePreparation? CurvePreparation { get; private set; } // cost map of the traced curve, kept for the next anchor; null -> not traced
         public IReadOnlyList<(double AzimuthDeg, double RadiusPx)> Anchors { get; private set; } = new List<(double AzimuthDeg, double RadiusPx)>(); // replaced, never changed
         public IReadOnlyList<(double AzimuthDeg, double RadiusPx)> AutoTips { get; private set; } = new List<(double AzimuthDeg, double RadiusPx)>(); // null tips the tracer pinned by itself; replaced with the anchors
@@ -991,7 +991,7 @@ namespace AntennaReader
 
             this._backgroundImage = normalized;
             this._detectedRingsDb.Clear();
-            this.SetDetectedCurve(null, -1);
+            this.SetDetectedCurve(null);
         }
         #endregion
 
@@ -1008,9 +1008,10 @@ namespace AntennaReader
 
         #region Helper Function (Set Detected Curve)
         /// <summary>
-        /// detected grid and the colour stroke of it that Ctrl+H traces (null, -1 -> none); the cost map and the anchors of the old curve are dropped
+        /// detected grid and the curve of it that Ctrl+H traces (null -> no grid, the old extraction); the cost map and the anchors of the old
+        /// curve are dropped
         /// </summary>
-        public void SetDetectedCurve(GridCalibration? grid, int curveStrokeIndex)
+        public void SetDetectedCurve(GridCalibration? grid, int curveStrokeIndex = GridCalibration.DarkCurve)
         {
             this.DetectedGrid = grid;
             this.CurveStrokeIndex = curveStrokeIndex;
@@ -1178,7 +1179,7 @@ namespace AntennaReader
             this._resizeDirection = "";
             // the detected grid belonged to the deleted ellipse -> a hand-drawn one uses the old extraction
             this._detectedRingsDb.Clear();
-            this.SetDetectedCurve(null, -1);
+            this.SetDetectedCurve(null);
             // update visuals
 
             this.InvalidateVisual();
@@ -1197,7 +1198,7 @@ namespace AntennaReader
             this._bgDrawX = 0.0;
             this._bgDrawY = 0.0;
             // the traced curve belonged to the image
-            this.SetDetectedCurve(null, -1);
+            this.SetDetectedCurve(null);
             // update visuals
             InvalidateVisual();
         }

@@ -63,6 +63,7 @@ namespace AntennaReader.Services
             public double PhaseDeg { get; set; }       // in (-step/2, step/2]
             public bool Regular { get; set; }
             public int DetectedCount { get; set; }
+            public List<double> AnglesDeg { get; set; } = new List<double>(); // of the lattice; fewer than 3 spokes -> as detected
         }
 
         /// <summary>
@@ -556,10 +557,10 @@ namespace AntennaReader.Services
                 double[] weights = fits.Select(RingWeight).ToArray();
                 if (fits.Count >= 4)
                 {
-                    double medianX = Percentile(fits.Select(f => f.Dx).ToArray(), 50.0);
-                    double medianY = Percentile(fits.Select(f => f.Dy).ToArray(), 50.0);
+                    double medianX = NumericHelpers.Percentile(fits.Select(f => f.Dx).ToArray(), 50.0);
+                    double medianY = NumericHelpers.Percentile(fits.Select(f => f.Dy).ToArray(), 50.0);
                     double[] deviation = fits.Select(f => double.Hypot(f.Dx - medianX, f.Dy - medianY)).ToArray();
-                    double limit = Math.Max(0.3, 3 * 1.4826 * Percentile(deviation, 50.0));
+                    double limit = Math.Max(0.3, 3 * 1.4826 * NumericHelpers.Percentile(deviation, 50.0));
                     for (int i = 0; i < fits.Count; i++)
                     {
                         if (deviation[i] > limit) weights[i] = 0.0;
@@ -632,7 +633,7 @@ namespace AntennaReader.Services
             for (int i = 0; i < n; i++)
             {
                 for (int a = 0; a < angleCount; a++) column[a] = polar[a * n + i];
-                quartile[i] = Percentile(column, 25.0);
+                quartile[i] = NumericHelpers.Percentile(column, 25.0);
             }
             double dr = radii[1] - radii[0];
             double[] smoothed = GaussianSmooth(quartile, 0.5 / dr);
@@ -723,8 +724,8 @@ namespace AntennaReader.Services
                     residual[a] = position[a] - fitted;
                 }
                 double[] inlierResiduals = residual.Where((r, a) => inliers[a]).ToArray();
-                double centre = Percentile(inlierResiduals, 50.0);
-                double sigma = Math.Max(0.15, 1.4826 * Percentile(inlierResiduals.Select(r => Math.Abs(r - centre)).ToArray(), 50.0));
+                double centre = NumericHelpers.Percentile(inlierResiduals, 50.0);
+                double sigma = Math.Max(0.15, 1.4826 * NumericHelpers.Percentile(inlierResiduals.Select(r => Math.Abs(r - centre)).ToArray(), 50.0));
                 bool[] next = new bool[angleCount];
                 for (int a = 0; a < angleCount; a++) next[a] = valid[a] && Math.Abs(residual[a]) < 3.0 * sigma;
                 if (next.Count(v => v) < MinAngles || next.SequenceEqual(inliers)) break;
@@ -815,7 +816,7 @@ namespace AntennaReader.Services
                     if (mapX[index] >= 0 && mapX[index] <= dark.Cols - 1 && mapY[index] >= 0 && mapY[index] <= dark.Rows - 1) visible.Add(polar[index]);
                 }
                 visibleFraction[i] = (double)visible.Count / Angles;
-                if (visibleFraction[i] > 0.15) profile[i] = Percentile(visible.ToArray(), 25.0);
+                if (visibleFraction[i] > 0.15) profile[i] = NumericHelpers.Percentile(visible.ToArray(), 25.0);
             }
 
             // 3. peaks at least half as dark as the faintest ring, 2 px apart
@@ -852,7 +853,7 @@ namespace AntennaReader.Services
             for (int a = 0; a < angleCount; a++)
             {
                 for (int i = 0; i < n; i++) band[i] = polar[a * n + i];
-                padded[pad + a] = Percentile(band, 50.0);
+                padded[pad + a] = NumericHelpers.Percentile(band, 50.0);
             }
             for (int a = 0; a < pad; a++)
             {
@@ -864,7 +865,7 @@ namespace AntennaReader.Services
             // 2. prominent peaks at least 30 % as high as the median of the 8 highest
             List<(int Index, double Prominence)> peaks = FindPeaks(smoothed, double.NegativeInfinity, 1, MinProminence);
             if (peaks.Count == 0) return angles;
-            double reference = Percentile(peaks.Select(p => smoothed[p.Index]).OrderByDescending(h => h).Take(8).ToArray(), 50.0);
+            double reference = NumericHelpers.Percentile(peaks.Select(p => smoothed[p.Index]).OrderByDescending(h => h).Take(8).ToArray(), 50.0);
 
             // 3. spoke angle = centroid of the peak above half its height
             foreach ((int p, double _) in peaks)
@@ -898,7 +899,7 @@ namespace AntennaReader.Services
         /// </summary>
         private static SpokeLattice AnalyseSpokes(List<double> detected)
         {
-            SpokeLattice lattice = new SpokeLattice { Count = detected.Count, DetectedCount = detected.Count };
+            SpokeLattice lattice = new SpokeLattice { Count = detected.Count, DetectedCount = detected.Count, AnglesDeg = detected };
             if (detected.Count < 3) return lattice;
 
             // 1. lattice step from the median gap between neighbouring spokes
@@ -908,7 +909,7 @@ namespace AntennaReader.Services
             {
                 gaps[i] = (i < all.Length - 1) ? all[i + 1] - all[i] : all[0] + 360.0 - all[i];
             }
-            int count = (int)Math.Round(360.0 / Percentile(gaps, 50.0));
+            int count = (int)Math.Round(360.0 / NumericHelpers.Percentile(gaps, 50.0));
             double step = 360.0 / count;
             double tolerance = Math.Min(0.2 * step, 1.5);
 
@@ -921,7 +922,7 @@ namespace AntennaReader.Services
                 double meanSin = kept.Average(a => Math.Sin(2 * Math.PI * a / step));
                 phase = Math.Atan2(meanSin, meanCos) * step / (2 * Math.PI);
                 double[] error = all.Select(a => Math.Abs(a - phase - Math.Round((a - phase) / step) * step)).ToArray();
-                double limit = Math.Max(tolerance, 2.5 * 1.4826 * Percentile(error, 50.0));
+                double limit = Math.Max(tolerance, 2.5 * 1.4826 * NumericHelpers.Percentile(error, 50.0));
                 double[] next = all.Where((a, i) => error[i] <= limit).ToArray();
                 if (next.Length < 3 || next.Length == kept.Length)
                 {
@@ -943,6 +944,7 @@ namespace AntennaReader.Services
             lattice.Count = count;
             lattice.StepDeg = step;
             lattice.PhaseDeg = phase;
+            lattice.AnglesDeg = Enumerable.Range(0, count).Select(i => (phase + i * step + 360.0) % 360.0).ToList();
             lattice.Regular = maxError < 0.25 * step && occupied.Count >= 0.8 * count;
             return lattice;
         }
@@ -1140,6 +1142,7 @@ namespace AntennaReader.Services
                 SpokeCount = spokes.Count,
                 SpokeStepDeg = spokes.StepDeg,
                 SpokesRegular = spokes.Regular,
+                SpokeAnglesDeg = spokes.AnglesDeg,
                 RingInkBeyondOuter = geometry.OuterInk,
                 UpscaleFactor = factor,
                 Warnings = warnings,
@@ -1413,24 +1416,6 @@ namespace AntennaReader.Services
                 }
             }
             return smoothed;
-        }
-        #endregion
-
-        #region Helper Function (Percentile)
-        /// <summary>
-        /// q-th percentile with linear interpolation, like np.percentile; q = 50 is the median
-        /// </summary>
-        private static double Percentile(double[] values, double q)
-        {
-            double[] sorted = (double[])values.Clone();
-            Array.Sort(sorted);
-            double index = q / 100.0 * (sorted.Length - 1);
-            int below = (int)Math.Floor(index);
-            int above = Math.Min(below + 1, sorted.Length - 1);
-            double t = index - below;
-            double difference = sorted[above] - sorted[below];
-            // numpy interpolates from the nearer of the two values
-            return (t >= 0.5) ? sorted[above] - difference * (1 - t) : sorted[below] + difference * t;
         }
         #endregion
     }

@@ -5,7 +5,7 @@ namespace AntennaReader.Models
 {
     /// <summary>
     /// Polar cost map of one curve that CurveTracerService.PrepareTrace makes once per image, grid centre and curve, so that an
-    /// anchor click only runs the path search (the prep of engine/antenna_engine/trace.py _prepare, colour candidates only).
+    /// anchor click only runs the path search (the prep of engine/antenna_engine/trace.py _prepare).
     /// Rows are working px: original px times UpscaleFactor.
     /// </summary>
     public class TracePreparation
