@@ -92,7 +92,7 @@ namespace AntennaReader
 
             scalePanel.Applied += ScalePanel_Applied;
             scalePanel.IsVisibleChanged += ScalePanel_IsVisibleChanged;
-            drawingCanvas.AnchorClicked += DrawingCanvas_AnchorClicked;
+            drawingCanvas.CurveEdited += DrawingCanvas_CurveEdited;
         }
         #endregion
 
@@ -616,30 +616,30 @@ namespace AntennaReader
         {
             if (drawingCanvas.CurveCalibration() != null && drawingCanvas.IsLocked)
             {
-                TraceDetectedCurve(drawingCanvas.Anchors, isDebug);
+                TraceDetectedCurve(drawingCanvas.Anchors, drawingCanvas.RejectedTipsDeg, isDebug);
                 return;
             }
             PerformCurveExtraction(DiagramDetectionServiceDP.ExtractCurve, isDebug);
         }
         #endregion
 
-        #region Helper Function -> Drawing Canvas Anchor Clicked
+        #region Helper Function -> Drawing Canvas Curve Edited
         /// <summary>
-        /// a click on the locked diagram of a traced curve: traced again through the anchors and the new one
+        /// the user dragged, added or removed a ring of the traced curve: traced again with the new anchors and rejected tips
         /// </summary>
-        private void DrawingCanvas_AnchorClicked((double AzimuthDeg, double RadiusPx) anchor)
+        private void DrawingCanvas_CurveEdited(IReadOnlyList<(double AzimuthDeg, double RadiusPx)> anchors, IReadOnlyList<double> rejectedTipsDeg)
         {
-            TraceDetectedCurve(new List<(double AzimuthDeg, double RadiusPx)>(drawingCanvas.Anchors) { anchor }, false);
+            TraceDetectedCurve(anchors, rejectedTipsDeg, false);
         }
         #endregion
 
         #region Helper Function -> Trace Detected Curve
         /// <summary>
-        /// traces the chosen curve of the detected grid through the anchors. the canvas is read here on the UI thread; the cost
+        /// traces the chosen curve of the detected grid through the anchors, not through the rejected tips. the canvas is read here on the UI thread; the cost
         /// map (made once per image, curve and ellipse centre, then kept on the canvas) and the path are computed off it; the 360 values
         /// and the enforced anchors are set here again, as one undo state
         /// </summary>
-        private async void TraceDetectedCurve(IReadOnlyList<(double AzimuthDeg, double RadiusPx)> anchors, bool isDebug)
+        private async void TraceDetectedCurve(IReadOnlyList<(double AzimuthDeg, double RadiusPx)> anchors, IReadOnlyList<double> rejectedTipsDeg, bool isDebug)
         {
             // 1. inputs: the grid about the ellipse's current centre, and the kept cost map unless it was made about another centre
             IReadOnlyList<(double AzimuthDeg, double RadiusPx)> anchorsBefore = drawingCanvas.Anchors;
@@ -658,7 +658,7 @@ namespace AntennaReader
                 // 2. off the UI thread: the cost map if none is kept (up to a few seconds), then the path; the image only when needed
                 using OpenCvSharp.Mat? image = (kept == null || isDebug) ? ImageProcessingPipeline.ReadBackgroundImage(drawingCanvas) : null;
                 TracePreparation preparation = kept ?? await Task.Run(() => CurveTracerService.PrepareTrace(image!, calibration, curveStrokeIndex));
-                TraceResult trace = await Task.Run(() => CurveTracerService.TraceCurve(preparation, anchors));
+                TraceResult trace = await Task.Run(() => CurveTracerService.TraceCurve(preparation, anchors, rejectedTipsDeg));
                 if (isDebug)
                 {
                     DiagramDetectionServiceDP.WriteTracedCurve(image!, calibration, trace);
@@ -677,7 +677,7 @@ namespace AntennaReader
                     measurements[degree] = drawingCanvas.DbFromDistance(trace.RadiiPerDegree[degree] / drawingCanvas.DiagramRadiusY);
                 }
                 List<(double AzimuthDeg, double RadiusPx)> autoTips = trace.Tips.Where(tip => tip.Source == TipSource.Auto).Select(tip => (tip.AzimuthDeg, tip.RadiusPx)).ToList();
-                drawingCanvas.SetTracedCurve(measurements, trace.Anchors, autoTips, preparation);
+                drawingCanvas.SetTracedCurve(measurements, trace.Anchors, autoTips, rejectedTipsDeg, preparation);
                 _lastUsedAlgorithm = null; // live tuning would replace the traced curve with the old algorithm's
                 if (isDebug)
                 {

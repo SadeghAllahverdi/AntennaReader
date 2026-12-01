@@ -21,6 +21,7 @@ namespace AntennaReader
         private bool _isDrawing = false;    // draw state
         private bool _isMoving = false;     // move state
         private bool _isResizing = false;   // resize stateS
+        private bool _isDragging = false;   // drag state: a ring of the traced curve follows the mouse
         private bool _isLocked = false;     // locked state
         public bool IsLocked { get => _isLocked; set => _isLocked = value; }
         #endregion
@@ -44,6 +45,9 @@ namespace AntennaReader
         private Point? _moveStartPoint = null;          // start point for move
         private Point? _moveEndPoint = null;            // end point for move
         private string _resizeDirection = "";           // resize direction
+        private (double AzimuthDeg, double RadiusPx)? _draggedRing = null; // anchor or tip being dragged; null -> a new anchor pulled off the curve
+        private Point _dragStartPoint;                  // start point for drag
+        private Point _mousePoint;                      // last mouse position on the diagram
         private Point _origin = new Point(0.0, 0.0);    // orign of the diagram
         private double _zoomFactor = 1.0;               // zoom factor
         public Point? DiagramCenter
@@ -127,7 +131,15 @@ namespace AntennaReader
         public TracePreparation? CurvePreparation { get; private set; } // cost map of the traced curve, kept for the next anchor; null -> not traced
         public IReadOnlyList<(double AzimuthDeg, double RadiusPx)> Anchors { get; private set; } = new List<(double AzimuthDeg, double RadiusPx)>(); // replaced, never changed
         public IReadOnlyList<(double AzimuthDeg, double RadiusPx)> AutoTips { get; private set; } = new List<(double AzimuthDeg, double RadiusPx)>(); // null tips the tracer pinned by itself; replaced with the anchors
-        public event Action<(double AzimuthDeg, double RadiusPx)>? AnchorClicked; // a click on the locked diagram of a traced curve
+        public IReadOnlyList<double> RejectedTipsDeg { get; private set; } = new List<double>(); // azimuths of tips the user removed or moved; replaced with the anchors
+        public event Action<IReadOnlyList<(double AzimuthDeg, double RadiusPx)>, IReadOnlyList<double>>? CurveEdited; // the user changed the traced curve: new anchors, new rejected tips
+        private bool _CanEditCurve
+        {
+            get
+            {
+                return this._isLocked && this.CurvePreparation != null && this.CurveCalibration() != null;
+            }
+        }
         public Func<GridCalibration>? ScaleGrid { get; set; } // set while the scale panel is open: the grid whose two outer rings it asks about
         public InterpolationMode InterpolationMode
         {
@@ -150,6 +162,10 @@ namespace AntennaReader
         public Stack<DiagramState> UndoStack = new Stack<DiagramState>(); // undo stack
         public Stack<DiagramState> RedoStack = new Stack<DiagramState>(); // redo stack
         private const int maxUndoRedoSteps = 120; // maximum undo-redo steps
+        // dragging the traced curve: distances in screen pixels, the same at every zoom
+        private const double GrabDistance = 8.0;   // the curve or a ring this close to the mouse can be grabbed
+        private const double DragDistance = 3.0;   // a shorter drag is a click and changes nothing
+        private const double ShowDistance = 60.0;  // rings this close to the mouse are drawn
         #endregion
 
         #region Constructor 
@@ -162,6 +178,7 @@ namespace AntennaReader
             // subscribe to mouse and key event handlers
             this.MouseLeftButtonDown += DrawingCanvas_MouseLeftButtonDown; // left click
             this.MouseLeftButtonUp += DrawingCanvas_MouseLeftButtonUp;     // left release
+            this.MouseRightButtonDown += DrawingCanvas_MouseRightButtonDown; // right click
             this.MouseMove += DrawingCanvas_MouseMove;   // move
             this.MouseWheel += DrawingCanvas_MouseWheel; // wheel
             this.KeyDown += DrawingCanvas_KeyDown;       // keyboard button push
@@ -178,11 +195,23 @@ namespace AntennaReader
         {
             Point p = e.GetPosition(this);     // get absolute position of the mouse
             Point pos = this._GetPositions(p); // recalculate position based on current origin and zoom factor
+            this._mousePoint = pos;
             // determine the current state
-            // 1. if not move or draw or resize -> set cursor icon
+            // 1. if drag -> the ring follows the mouse; a button released unseen (such as after alt + tab) ends the drag without a change
+            if (this._isDragging)
+            {
+                this._isDragging = e.LeftButton == MouseButtonState.Pressed;
+                this.InvalidateVisual();
+                return;
+            }
+            // 1. if not move or draw or resize -> set cursor icon, show the rings near the mouse
             if (!this._isMoving && !this._isDrawing && !this._isResizing)
             {
                 this._SetCursorIcon(pos);
+                if (this._CanEditCurve && this.Anchors.Count + this.AutoTips.Count > 0)
+                {
+                    this.InvalidateVisual();
+                }
                 return;
             }
             // 1. resize -> call helper function for resize -> update visuals
@@ -211,6 +240,12 @@ namespace AntennaReader
         /// <param name="e"></param>
         private void DrawingCanvas_MouseLeftButtonUp(object sender, MouseButtonEventArgs e)
         {
+            // check if a ring of the traced curve was dragged
+            if (this._isDragging)
+            {
+                this._EndDrag(this._GetPositions(e.GetPosition(this)));
+                return;
+            }
             // check if diagram is not too small
             if (this._isDrawing && this._startPoint != null && this._endPoint != null)
             { 
@@ -241,12 +276,12 @@ namespace AntennaReader
             Point p = e.GetPosition(this); // get absolute position of the mouse
             Point pos = this._GetPositions(p); // recalculate position based on current origin and zoom factor
             // determine the correct operation
-            // 1. if diagram is locked -> measure angle, dbValue and position; on a traced curve the click is an anchor, MainWindow traces again
+            // 1. if diagram is locked -> measure angle, dbValue and position; on a traced curve -> start a drag or set an anchor
             if (this._isLocked)
             {
-                if (this.CurvePreparation != null)
+                if (this._CanEditCurve)
                 {
-                    this.AnchorClicked?.Invoke(this.CurveCalibration()!.ToPlotPolar(pos.X - this._bgDrawX, pos.Y - this._bgDrawY));
+                    this._StartDrag(pos);
                     return;
                 }
                 (int closestAngle, double dbValue, Point point)? result = this.MeasurePoint(pos);
@@ -297,6 +332,26 @@ namespace AntennaReader
                 this._startPoint = pos; // set start point of diagram
                 this._endPoint = pos;
                 return;
+            }
+        }
+        #endregion
+
+        #region Event Handler (Mouse Right Click)
+        /// <summary>
+        /// handles when mouse right button is clicked -> removes the anchor or tip of the traced curve under the mouse
+        /// </summary>
+        /// <param name="sender"></param>
+        /// <param name="e"></param>
+        private void DrawingCanvas_MouseRightButtonDown(object sender, MouseButtonEventArgs e)
+        {
+            if (!this._CanEditCurve || this._isDragging)
+            {
+                return;
+            }
+            (double AzimuthDeg, double RadiusPx)? ring = this._RingAt(this._GetPositions(e.GetPosition(this)));
+            if (ring != null)
+            {
+                this._EditCurve(ring, null);
             }
         }
         #endregion
@@ -568,60 +623,36 @@ namespace AntennaReader
                 dc.DrawText(text, new Point(tx - text.Width / 2, ty - text.Height / 2));
             }
 
-            // draw raw measured dots
+            // draw raw measured dots; a traced curve has one at every degree and is drawn as a line only
             Brush fillColor = Brushes.Yellow;
             Brush strokeColor = Brushes.Orange;
             Pen strokePen = new Pen(strokeColor, 1);
 
-            foreach (KeyValuePair<int, (double, Point)> entry in this.measurements)
+            if (this.measurements.Count < 360)
             {
-                dc.DrawEllipse(fillColor, strokePen, entry.Value.Item2, 1.5, 1.5);
+                foreach (KeyValuePair<int, (double, Point)> entry in this.measurements)
+                {
+                    dc.DrawEllipse(fillColor, strokePen, entry.Value.Item2, 1.5, 1.5);
+                }
             }
-
 
             // draw interpolated curve from dense 0-359 dictionary
-            if (_interpolatedMeasurements.Count > 1)
+            Pen curvePen = new Pen(Brushes.Orange, 1);
+            List<Point> curvePoints = this._CurvePoints();
+            for (int i = 0; i < curvePoints.Count; i++)
             {
-                Rect rect2 = new Rect(this._startPoint.Value, this._endPoint.Value);
-                Point center2 = new Point(rect2.X + rect2.Width / 2, rect2.Y + rect2.Height / 2);
-
-                List<int> sortedDegrees = _interpolatedMeasurements.Keys.OrderBy(a => a).ToList();
-
-                // convert each dB value to a canvas point on the fly
-                Point DegToPoint(int deg)
-                {
-                    double db = _interpolatedMeasurements[deg];
-                    double rad = (deg - 90) * Math.PI / 180.0;
-                    double linear = DistanceFromDb(db);
-                    double px = center2.X + (rect2.Width / 2) * linear * Math.Cos(rad);
-                    double py = center2.Y + (rect2.Height / 2) * linear * Math.Sin(rad);
-                    return new Point(px, py);
-                }
-
-                for (int i = 0; i < sortedDegrees.Count; i++)
-                {
-                    dc.DrawLine(new Pen(Brushes.Orange, 1),
-                        DegToPoint(sortedDegrees[i]),
-                        DegToPoint(sortedDegrees[(i + 1) % sortedDegrees.Count]));
-                }
+                dc.DrawLine(curvePen, curvePoints[i], curvePoints[(i + 1) % curvePoints.Count]);
             }
 
-            // draw the anchors of the traced curve on top: small thin yellow rings, visible but quiet
-            GridCalibration? curveCalibration = this.CurveCalibration();
-            if (curveCalibration != null)
+            // draw the rings of the traced curve near the mouse on top: anchors yellow, tips the tracer pinned by itself cyan
+            if (this._CanEditCurve)
             {
                 Pen anchorPen = new Pen(Brushes.Yellow, 0.6);
-                foreach ((double azimuthDeg, double radiusPx) in this.Anchors)
+                this._DrawRings(dc, anchorPen, this.Anchors);
+                this._DrawRings(dc, new Pen(Brushes.Cyan, 0.6), this.AutoTips);
+                if (this._isDragging)
                 {
-                    (double x, double y) = curveCalibration.ToImagePoint(azimuthDeg, radiusPx);
-                    dc.DrawEllipse(null, anchorPen, new Point(x + this._bgDrawX, y + this._bgDrawY), 2.0, 2.0);
-                }
-                // and the tips the tracer pinned by itself: thin cyan rings, so the user sees where a null was followed to its end
-                Pen tipPen = new Pen(Brushes.Cyan, 0.6);
-                foreach ((double azimuthDeg, double radiusPx) in this.AutoTips)
-                {
-                    (double x, double y) = curveCalibration.ToImagePoint(azimuthDeg, radiusPx);
-                    dc.DrawEllipse(null, tipPen, new Point(x + this._bgDrawX, y + this._bgDrawY), 2.0, 2.0);
+                    dc.DrawEllipse(null, anchorPen, this._mousePoint, 2.0, 2.0);
                 }
             }
 
@@ -742,20 +773,46 @@ namespace AntennaReader
             {
                 return;
             }
-            // create a new diagram state
-            DiagramState currentState = new DiagramState(
+            this.UndoStack.Push(this._CurrentState()); // push current state to undo stack
+            this.RedoStack.Clear(); // clear redo stack
+            this.TrimStateStack(this.UndoStack); // trim undo stack just in case
+        }
+        #endregion
+
+        #region Helper Function (Current State)
+        /// <summary>
+        /// a copy of everything undo and redo bring back
+        /// </summary>
+        private DiagramState _CurrentState()
+        {
+            return new DiagramState(
                 this._startPoint,
                 this._endPoint,
                 this.measurements,
                 this.Anchors,
                 this.AutoTips,
+                this.RejectedTipsDeg,
                 this._isLocked,
                 this.Setting
             );
+        }
+        #endregion
 
-            this.UndoStack.Push(currentState); // push current state to undo stack
-            this.RedoStack.Clear(); // clear redo stack
-            this.TrimStateStack(this.UndoStack); // trim undo stack just in case
+        #region Helper Function (Restore State)
+        /// <summary>
+        /// sets the diagram back to a saved state
+        /// </summary>
+        private void _RestoreState(DiagramState state)
+        {
+            this._startPoint = state.StartPoint;
+            this._endPoint = state.EndPoint;
+            this.measurements = new Dictionary<int, (double, Point)>(state.Measurements);
+            this.Anchors = new List<(double AzimuthDeg, double RadiusPx)>(state.Anchors);
+            this.AutoTips = new List<(double AzimuthDeg, double RadiusPx)>(state.AutoTips);
+            this.RejectedTipsDeg = new List<double>(state.RejectedTipsDeg);
+            this._isLocked = state.IsLocked;
+            this.Setting = state.Setting.Clone();
+            this._UpdateMeasurements();
         }
         #endregion
 
@@ -773,28 +830,12 @@ namespace AntennaReader
             // set flag -> performing undo-redo
             this._isPerformingUndoRedo = true;
             // save current state to redo stack
-            DiagramState currentState = new DiagramState(
-               this._startPoint,
-               this._endPoint,
-               this.measurements,
-               this.Anchors,
-               this.AutoTips,
-               this._isLocked,
-               this.Setting
-            );
-            this.RedoStack.Push(currentState);
+            this.RedoStack.Push(this._CurrentState());
             this.TrimStateStack(this.RedoStack);
             // pop undo stack -> previous state
             DiagramState prevState = this.UndoStack.Pop();
             // reset attributes to previous state
-            this._startPoint = prevState.StartPoint;
-            this._endPoint = prevState.EndPoint;
-            this.measurements = new Dictionary<int, (double, Point)>(prevState.Measurements);
-            this.Anchors = new List<(double AzimuthDeg, double RadiusPx)>(prevState.Anchors);
-            this.AutoTips = new List<(double AzimuthDeg, double RadiusPx)>(prevState.AutoTips);
-            this._isLocked = prevState.IsLocked;
-            this.Setting = prevState.Setting.Clone();
-            this._UpdateMeasurements();
+            this._RestoreState(prevState);
 
             this._isPerformingUndoRedo = false; // reset flag -> not performing undo-redo
             this.InvalidateVisual(); // update visuals
@@ -814,28 +855,12 @@ namespace AntennaReader
             }
             // set flag -> performing undo-redo
             this._isPerformingUndoRedo = true;
-            // save current state to redo stack
-            DiagramState currentState = new DiagramState(
-               this._startPoint,
-               this._endPoint,
-               this.measurements,
-               this.Anchors,
-               this.AutoTips,
-               this._isLocked,
-               this.Setting
-            );
-            this.UndoStack.Push(currentState);
+            // save current state to undo stack
+            this.UndoStack.Push(this._CurrentState());
             this.TrimStateStack(this.UndoStack);
             DiagramState nextState = this.RedoStack.Pop();
             // reset attributes to previous state
-            this._startPoint = nextState.StartPoint;
-            this._endPoint = nextState.EndPoint;
-            this.measurements = new Dictionary<int, (double, Point)>(nextState.Measurements);
-            this.Anchors = new List<(double AzimuthDeg, double RadiusPx)>(nextState.Anchors);
-            this.AutoTips = new List<(double AzimuthDeg, double RadiusPx)>(nextState.AutoTips);
-            this._isLocked = nextState.IsLocked;
-            this.Setting = nextState.Setting.Clone();
-            this._UpdateMeasurements();
+            this._RestoreState(nextState);
 
             this._isPerformingUndoRedo = false; // reset flag -> not performing undo-redo
             this.InvalidateVisual(); // update visuals
@@ -933,10 +958,11 @@ namespace AntennaReader
         /// <param name="pos"></param>
         private void _SetCursorIcon(Point pos)
         {
-            // if diagram is locked -> set arrow cursor and return
+            // if diagram is locked -> set hand cursor where the traced curve can be grabbed, else arrow cursor, and return
             if (this._isLocked)
             {
-                this.Cursor = Cursors.Arrow;
+                bool canGrab = this._CanEditCurve && (this._RingAt(pos) != null || this._IsOnCurve(pos));
+                this.Cursor = canGrab ? Cursors.Hand : Cursors.Arrow;
                 return;
             }
             // if mouse if near an edge -> set resize cursor
@@ -1018,6 +1044,7 @@ namespace AntennaReader
             this.CurvePreparation = null;
             this.Anchors = new List<(double AzimuthDeg, double RadiusPx)>();
             this.AutoTips = new List<(double AzimuthDeg, double RadiusPx)>();
+            this.RejectedTipsDeg = new List<double>();
             InvalidateVisual();
         }
         #endregion
@@ -1039,18 +1066,176 @@ namespace AntennaReader
 
         #region Helper Function (Set Traced Curve)
         /// <summary>
-        /// the 360 traced dB values, the anchors the tracer enforced, the tips it pinned by itself and its cost map for the next anchor,
-        /// as one undo state
+        /// the 360 traced dB values, the anchors the tracer enforced, the tips it pinned by itself, the tips it was told to leave out and
+        /// its cost map for the next anchor, as one undo state
         /// </summary>
         public void SetTracedCurve(Dictionary<int, double> angleDb, IReadOnlyList<(double AzimuthDeg, double RadiusPx)> anchors,
-                                   IReadOnlyList<(double AzimuthDeg, double RadiusPx)> autoTips, TracePreparation preparation)
+                                   IReadOnlyList<(double AzimuthDeg, double RadiusPx)> autoTips, IReadOnlyList<double> rejectedTipsDeg, TracePreparation preparation)
         {
             // 1. values first: SetMeasurements saves the undo state with the previous anchors and tips
             this.SetMeasurements(angleDb);
             // 2. anchors, tips and cost map
             this.Anchors = new List<(double AzimuthDeg, double RadiusPx)>(anchors);
             this.AutoTips = new List<(double AzimuthDeg, double RadiusPx)>(autoTips);
+            this.RejectedTipsDeg = new List<double>(rejectedTipsDeg);
             this.CurvePreparation = preparation;
+        }
+        #endregion
+
+        #region Helper Function (Start Drag)
+        /// <summary>
+        /// left click on a traced curve: ctrl + click sets an anchor there, a click on a ring or on the curve starts a drag
+        /// </summary>
+        private void _StartDrag(Point pos)
+        {
+            if (Keyboard.Modifiers == ModifierKeys.Control)
+            {
+                this._EditCurve(null, pos);
+                return;
+            }
+            (double AzimuthDeg, double RadiusPx)? ring = this._RingAt(pos);
+            if (ring == null && !this._IsOnCurve(pos))
+            {
+                return;
+            }
+            this._draggedRing = ring;
+            this._dragStartPoint = pos;
+            this._isDragging = true;
+            this.CaptureMouse(); // the release counts outside the canvas too
+        }
+        #endregion
+
+        #region Helper Function (End Drag)
+        /// <summary>
+        /// the dragged ring becomes an anchor where it was dropped, unless the mouse hardly moved
+        /// </summary>
+        private void _EndDrag(Point pos)
+        {
+            this._isDragging = false;
+            this.ReleaseMouseCapture();
+            this.InvalidateVisual();
+            if (this._CanEditCurve && (pos - this._dragStartPoint).Length * this._zoomFactor >= DragDistance)
+            {
+                this._EditCurve(this._draggedRing, pos);
+            }
+        }
+        #endregion
+
+        #region Helper Function (Edit Curve)
+        /// <summary>
+        /// the anchors and rejected tips without the removed ring and with an anchor at the added point; MainWindow traces again with them.
+        /// a removed tip is rejected, else the tracer would pin it again
+        /// </summary>
+        private void _EditCurve((double AzimuthDeg, double RadiusPx)? removed, Point? added)
+        {
+            List<(double AzimuthDeg, double RadiusPx)> anchors = this.Anchors.ToList();
+            List<double> rejectedTipsDeg = this.RejectedTipsDeg.ToList();
+            if (removed != null && !anchors.Remove(removed.Value) && this.AutoTips.Contains(removed.Value))
+            {
+                rejectedTipsDeg.Add(removed.Value.AzimuthDeg);
+            }
+            if (added != null)
+            {
+                anchors.Add(this.CurveCalibration()!.ToPlotPolar(added.Value.X - this._bgDrawX, added.Value.Y - this._bgDrawY));
+            }
+            this.CurveEdited?.Invoke(anchors, rejectedTipsDeg);
+        }
+        #endregion
+
+        #region Helper Function (Ring Point)
+        /// <summary>
+        /// position of an anchor or tip on the canvas
+        /// </summary>
+        private Point _RingPoint((double AzimuthDeg, double RadiusPx) ring)
+        {
+            (double x, double y) = this.CurveCalibration()!.ToImagePoint(ring.AzimuthDeg, ring.RadiusPx);
+            return new Point(x + this._bgDrawX, y + this._bgDrawY);
+        }
+        #endregion
+
+        #region Helper Function (Ring At)
+        /// <summary>
+        /// the anchor or tip closest to the position, if it is close enough to be grabbed
+        /// </summary>
+        private (double AzimuthDeg, double RadiusPx)? _RingAt(Point pos)
+        {
+            (double AzimuthDeg, double RadiusPx)? closest = null;
+            double closestDistance = GrabDistance / this._zoomFactor;
+            foreach ((double AzimuthDeg, double RadiusPx) ring in this.Anchors.Concat(this.AutoTips))
+            {
+                double distance = (this._RingPoint(ring) - pos).Length;
+                if (distance <= closestDistance)
+                {
+                    closestDistance = distance;
+                    closest = ring;
+                }
+            }
+            return closest;
+        }
+        #endregion
+
+        #region Helper Function (Draw Rings)
+        /// <summary>
+        /// small thin rings at the anchors or tips near the mouse; the dragged one is drawn at the mouse instead
+        /// </summary>
+        private void _DrawRings(DrawingContext dc, Pen pen, IReadOnlyList<(double AzimuthDeg, double RadiusPx)> rings)
+        {
+            foreach ((double AzimuthDeg, double RadiusPx) ring in rings)
+            {
+                Point point = this._RingPoint(ring);
+                bool isDragged = this._isDragging && this._draggedRing == ring;
+                if (!isDragged && (point - this._mousePoint).Length * this._zoomFactor <= ShowDistance)
+                {
+                    dc.DrawEllipse(null, pen, point, 2.0, 2.0);
+                }
+            }
+        }
+        #endregion
+
+        #region Helper Function (Curve Points)
+        /// <summary>
+        /// the curve on the canvas, one point per degree; a traced curve is turned with the scan, so it lies on the ink; empty -> no curve
+        /// </summary>
+        private List<Point> _CurvePoints()
+        {
+            List<Point> points = new List<Point>();
+            if (this._interpolatedMeasurements.Count < 2 || this.DiagramCenter == null)
+            {
+                return points;
+            }
+            Point center = this.DiagramCenter.Value;
+            double rotationDeg = this.CurvePreparation?.Calibration.RotationDeg ?? 0.0;
+            foreach (int degree in this._interpolatedMeasurements.Keys.OrderBy(a => a))
+            {
+                double rad = (degree + rotationDeg - 90) * Math.PI / 180.0;
+                double linear = this.DistanceFromDb(this._interpolatedMeasurements[degree]);
+                double px = center.X + this.DiagramRadiusX * linear * Math.Cos(rad);
+                double py = center.Y + this.DiagramRadiusY * linear * Math.Sin(rad);
+                points.Add(new Point(px, py));
+            }
+            return points;
+        }
+        #endregion
+
+        #region Helper Function (Is On Curve)
+        /// <summary>
+        /// is the drawn curve close enough to the position to be grabbed?
+        /// </summary>
+        private bool _IsOnCurve(Point pos)
+        {
+            List<Point> points = this._CurvePoints();
+            for (int i = 0; i < points.Count; i++)
+            {
+                Point start = points[i];
+                Vector line = points[(i + 1) % points.Count] - start;
+                // closest point of the line piece
+                double t = (line.LengthSquared > 0) ? Math.Clamp((pos - start) * line / line.LengthSquared, 0.0, 1.0) : 0.0;
+                if ((start + t * line - pos).Length * this._zoomFactor <= GrabDistance)
+                {
+                    return true;
+                }
+            }
+            return false;
         }
         #endregion
 
@@ -1216,6 +1401,7 @@ namespace AntennaReader
             this._interpolatedMeasurements.Clear();
             this.Anchors = new List<(double AzimuthDeg, double RadiusPx)>();
             this.AutoTips = new List<(double AzimuthDeg, double RadiusPx)>();
+            this.RejectedTipsDeg = new List<double>();
             // update visuals
             InvalidateVisual();
         }
