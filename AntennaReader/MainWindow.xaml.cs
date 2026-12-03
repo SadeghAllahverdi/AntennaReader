@@ -391,6 +391,18 @@ namespace AntennaReader
                 return;
             }
 
+            // ask if the traced curve is probably wrong
+            if (drawingCanvas.Check != null && drawingCanvas.Check.Blockers.Count > 0)
+            {
+                MessageBoxResult answer = MessageBox.Show(
+                    messageBoxText: "The curve may be wrong:\n\n" + string.Join("\n\n", drawingCanvas.Check.Blockers) + "\n\nSave it anyway?",
+                    caption: "Doubtful Curve",
+                    button: MessageBoxButton.YesNo,
+                    icon: MessageBoxImage.Warning,
+                    defaultResult: MessageBoxResult.No);
+                if (answer != MessageBoxResult.Yes) return;
+            }
+
             SaveDialog dlg = new SaveDialog();
             bool? result = dlg.ShowDialog();
             if (result != true) return;
@@ -659,6 +671,7 @@ namespace AntennaReader
                 using OpenCvSharp.Mat? image = (kept == null || isDebug) ? ImageProcessingPipeline.ReadBackgroundImage(drawingCanvas) : null;
                 TracePreparation preparation = kept ?? await Task.Run(() => CurveTracerService.PrepareTrace(image!, calibration, curveStrokeIndex));
                 TraceResult trace = await Task.Run(() => CurveTracerService.TraceCurve(preparation, anchors, rejectedTipsDeg));
+                TraceCheck check = await Task.Run(() => TraceCheckService.CheckTrace(preparation, trace));
                 if (isDebug)
                 {
                     DiagramDetectionServiceDP.WriteTracedCurve(image!, calibration, trace);
@@ -677,7 +690,7 @@ namespace AntennaReader
                     measurements[degree] = drawingCanvas.DbFromDistance(trace.RadiiPerDegree[degree] / drawingCanvas.DiagramRadiusY);
                 }
                 List<(double AzimuthDeg, double RadiusPx)> autoTips = trace.Tips.Where(tip => tip.Source == TipSource.Auto).Select(tip => (tip.AzimuthDeg, tip.RadiusPx)).ToList();
-                drawingCanvas.SetTracedCurve(measurements, trace.Anchors, autoTips, rejectedTipsDeg, preparation);
+                drawingCanvas.SetTracedCurve(measurements, trace.Anchors, autoTips, rejectedTipsDeg, check, preparation);
                 _lastUsedAlgorithm = null; // live tuning would replace the traced curve with the old algorithm's
                 if (isDebug)
                 {

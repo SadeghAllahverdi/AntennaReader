@@ -14,6 +14,9 @@ namespace AntennaReader.Models
         public GridCalibration Calibration { get; set; } = new GridCalibration(); // the grid about the centre the cost map was made for
         public double[] Cost { get; set; } = Array.Empty<double>();               // [column * Rows + row], column j at azimuth j / 10 deg
         public int Rows { get; set; }
+        public bool[] Ink { get; set; } = Array.Empty<bool>(); // curve ink and bridges in the working frame, [y * 2 * Half + x]
+        public int Half { get; set; }                // the working frame is 2 * Half px wide and high, the grid centre in its middle
+        public bool IsDark { get; set; }             // the black or grey line, not a colour stroke
         public int UpscaleFactor { get; set; } = 1;  // k
         public double StrokeWidth { get; set; }      // working px
         public int LowestRow { get; set; }           // innermost row the path and the anchors may use

@@ -132,6 +132,7 @@ namespace AntennaReader
         public IReadOnlyList<(double AzimuthDeg, double RadiusPx)> Anchors { get; private set; } = new List<(double AzimuthDeg, double RadiusPx)>(); // replaced, never changed
         public IReadOnlyList<(double AzimuthDeg, double RadiusPx)> AutoTips { get; private set; } = new List<(double AzimuthDeg, double RadiusPx)>(); // null tips the tracer pinned by itself; replaced with the anchors
         public IReadOnlyList<double> RejectedTipsDeg { get; private set; } = new List<double>(); // azimuths of tips the user removed or moved; replaced with the anchors
+        public TraceCheck? Check { get; private set; } // doubtful places of the traced curve; null -> no traced curve
         public event Action<IReadOnlyList<(double AzimuthDeg, double RadiusPx)>, IReadOnlyList<double>>? CurveEdited; // the user changed the traced curve: new anchors, new rejected tips
         private bool _CanEditCurve
         {
@@ -204,11 +205,11 @@ namespace AntennaReader
                 this.InvalidateVisual();
                 return;
             }
-            // 1. if not move or draw or resize -> set cursor icon, show the rings near the mouse
+            // 1. if not move or draw or resize -> set cursor icon, show the rings and the message near the mouse
             if (!this._isMoving && !this._isDrawing && !this._isResizing)
             {
                 this._SetCursorIcon(pos);
-                if (this._CanEditCurve && this.Anchors.Count + this.AutoTips.Count > 0)
+                if (this._CanEditCurve)
                 {
                     this.InvalidateVisual();
                 }
@@ -644,6 +645,12 @@ namespace AntennaReader
                 dc.DrawLine(curvePen, curvePoints[i], curvePoints[(i + 1) % curvePoints.Count]);
             }
 
+            // draw the doubtful sectors of the traced curve round the diagram
+            if (this.Check != null)
+            {
+                this._DrawSectors(dc, this.Check);
+            }
+
             // draw the rings of the traced curve near the mouse on top: anchors yellow, tips the tracer pinned by itself cyan
             if (this._CanEditCurve)
             {
@@ -792,6 +799,7 @@ namespace AntennaReader
                 this.Anchors,
                 this.AutoTips,
                 this.RejectedTipsDeg,
+                this.Check,
                 this._isLocked,
                 this.Setting
             );
@@ -810,6 +818,7 @@ namespace AntennaReader
             this.Anchors = new List<(double AzimuthDeg, double RadiusPx)>(state.Anchors);
             this.AutoTips = new List<(double AzimuthDeg, double RadiusPx)>(state.AutoTips);
             this.RejectedTipsDeg = new List<double>(state.RejectedTipsDeg);
+            this.Check = state.Check;
             this._isLocked = state.IsLocked;
             this.Setting = state.Setting.Clone();
             this._UpdateMeasurements();
@@ -1045,6 +1054,7 @@ namespace AntennaReader
             this.Anchors = new List<(double AzimuthDeg, double RadiusPx)>();
             this.AutoTips = new List<(double AzimuthDeg, double RadiusPx)>();
             this.RejectedTipsDeg = new List<double>();
+            this.Check = null;
             InvalidateVisual();
         }
         #endregion
@@ -1066,11 +1076,11 @@ namespace AntennaReader
 
         #region Helper Function (Set Traced Curve)
         /// <summary>
-        /// the 360 traced dB values, the anchors the tracer enforced, the tips it pinned by itself, the tips it was told to leave out and
-        /// its cost map for the next anchor, as one undo state
+        /// the 360 traced dB values, the anchors the tracer enforced, the tips it pinned by itself, the tips it was told to leave out, the
+        /// doubtful places and its cost map for the next anchor, as one undo state
         /// </summary>
         public void SetTracedCurve(Dictionary<int, double> angleDb, IReadOnlyList<(double AzimuthDeg, double RadiusPx)> anchors,
-                                   IReadOnlyList<(double AzimuthDeg, double RadiusPx)> autoTips, IReadOnlyList<double> rejectedTipsDeg, TracePreparation preparation)
+                                   IReadOnlyList<(double AzimuthDeg, double RadiusPx)> autoTips, IReadOnlyList<double> rejectedTipsDeg, TraceCheck check, TracePreparation preparation)
         {
             // 1. values first: SetMeasurements saves the undo state with the previous anchors and tips
             this.SetMeasurements(angleDb);
@@ -1078,6 +1088,7 @@ namespace AntennaReader
             this.Anchors = new List<(double AzimuthDeg, double RadiusPx)>(anchors);
             this.AutoTips = new List<(double AzimuthDeg, double RadiusPx)>(autoTips);
             this.RejectedTipsDeg = new List<double>(rejectedTipsDeg);
+            this.Check = check;
             this.CurvePreparation = preparation;
         }
         #endregion
@@ -1192,9 +1203,76 @@ namespace AntennaReader
         }
         #endregion
 
+        #region Helper Function (Draw Sectors)
+        /// <summary>
+        /// thick orange arcs outside the diagram where the traced curve is doubtful, and the reason of the arc near the mouse
+        /// </summary>
+        private void _DrawSectors(DrawingContext dc, TraceCheck check)
+        {
+            const double ArcFraction = 1.04; // of the diagram radius
+
+            Pen arcPen = new Pen(Brushes.OrangeRed, 4.0 / this._zoomFactor);
+            string? message = null;
+            foreach ((int fromDeg, int toDeg, string sectorMessage) in check.Sectors)
+            {
+                int length = (toDeg - fromDeg + 360) % 360;
+                // half a degree more at both ends, so that a single degree is visible too
+                Point previous = this._DiagramPoint(fromDeg - 0.5, ArcFraction);
+                for (int i = 0; i <= length; i++)
+                {
+                    Point next = this._DiagramPoint(fromDeg + i + 0.5, ArcFraction);
+                    dc.DrawLine(arcPen, previous, next);
+                    if ((next - this._mousePoint).Length * this._zoomFactor <= 2 * GrabDistance)
+                    {
+                        message = sectorMessage;
+                    }
+                    previous = next;
+                }
+            }
+            if (message == null)
+            {
+                return;
+            }
+            // text the same size on the screen at every zoom
+            FormattedText text = new FormattedText(
+                message,
+                CultureInfo.CurrentCulture,
+                FlowDirection.LeftToRight,
+                new Typeface("Arial"),
+                13 / this._zoomFactor,
+                Brushes.Black,
+                VisualTreeHelper.GetDpi(this).PixelsPerDip
+            );
+            text.MaxTextWidth = 320 / this._zoomFactor;
+            double margin = 4 / this._zoomFactor;
+            // on the side of the mouse towards the diagram's center, so that it stays in the window
+            Point center = this.DiagramCenter!.Value;
+            double x = (this._mousePoint.X < center.X) ? 4 * margin : -4 * margin - text.Width;
+            double y = (this._mousePoint.Y < center.Y) ? 4 * margin : -4 * margin - text.Height;
+            Point corner = this._mousePoint + new Vector(x, y);
+            dc.DrawRectangle(Brushes.White, null, new Rect(corner.X - margin, corner.Y - margin, text.Width + 2 * margin, text.Height + 2 * margin));
+            dc.DrawText(text, corner);
+        }
+        #endregion
+
+        #region Helper Function (Diagram Point)
+        /// <summary>
+        /// canvas position at an azimuth and a fraction of the diagram radius, turned with the scan on a traced curve, so it lies on the ink
+        /// </summary>
+        private Point _DiagramPoint(double azimuthDeg, double fraction)
+        {
+            Point center = this.DiagramCenter!.Value;
+            double rotationDeg = this.CurvePreparation?.Calibration.RotationDeg ?? 0.0;
+            double rad = (azimuthDeg + rotationDeg - 90) * Math.PI / 180.0;
+            double px = center.X + this.DiagramRadiusX * fraction * Math.Cos(rad);
+            double py = center.Y + this.DiagramRadiusY * fraction * Math.Sin(rad);
+            return new Point(px, py);
+        }
+        #endregion
+
         #region Helper Function (Curve Points)
         /// <summary>
-        /// the curve on the canvas, one point per degree; a traced curve is turned with the scan, so it lies on the ink; empty -> no curve
+        /// the curve on the canvas, one point per degree; empty -> no curve
         /// </summary>
         private List<Point> _CurvePoints()
         {
@@ -1203,15 +1281,9 @@ namespace AntennaReader
             {
                 return points;
             }
-            Point center = this.DiagramCenter.Value;
-            double rotationDeg = this.CurvePreparation?.Calibration.RotationDeg ?? 0.0;
             foreach (int degree in this._interpolatedMeasurements.Keys.OrderBy(a => a))
             {
-                double rad = (degree + rotationDeg - 90) * Math.PI / 180.0;
-                double linear = this.DistanceFromDb(this._interpolatedMeasurements[degree]);
-                double px = center.X + this.DiagramRadiusX * linear * Math.Cos(rad);
-                double py = center.Y + this.DiagramRadiusY * linear * Math.Sin(rad);
-                points.Add(new Point(px, py));
+                points.Add(this._DiagramPoint(degree, this.DistanceFromDb(this._interpolatedMeasurements[degree])));
             }
             return points;
         }
@@ -1402,6 +1474,7 @@ namespace AntennaReader
             this.Anchors = new List<(double AzimuthDeg, double RadiusPx)>();
             this.AutoTips = new List<(double AzimuthDeg, double RadiusPx)>();
             this.RejectedTipsDeg = new List<double>();
+            this.Check = null;
             // update visuals
             InvalidateVisual();
         }
@@ -1528,6 +1601,7 @@ namespace AntennaReader
                 newMeasurements[kvp.Key] = (dbValue, new Point(0, 0));
             }
             this.measurements = newMeasurements;
+            this.Check = null; // belonged to the old values
             this._UpdateMeasurements();
             this.InvalidateVisual();
             return true;

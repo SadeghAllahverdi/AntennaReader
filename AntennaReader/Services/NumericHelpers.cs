@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Collections.Generic;
 using System.Runtime.InteropServices;
 using OpenCvSharp;
 
@@ -116,6 +117,68 @@ namespace AntennaReader.Services
             double difference = sorted[above] - sorted[below];
             // numpy interpolates from the nearer of the two values
             return (t >= 0.5) ? sorted[above] - difference * (1 - t) : sorted[below] + difference * t;
+        }
+        #endregion
+
+        #region Helper Function (Runs)
+        /// <summary>
+        /// start and exclusive end of every run of true values (port of trace._runs)
+        /// </summary>
+        public static List<(int Start, int End)> Runs(bool[] values)
+        {
+            List<(int Start, int End)> runs = new List<(int Start, int End)>();
+            int start = 0;
+            for (int i = 1; i <= values.Length; i++)
+            {
+                if (i < values.Length && values[i] == values[start]) continue;
+                if (values[start]) runs.Add((start, i));
+                start = i;
+            }
+            return runs;
+        }
+        #endregion
+
+        #region Helper Function (Rolled)
+        /// <summary>
+        /// the same values starting at index shift, so that a run over the ends becomes one
+        /// </summary>
+        public static bool[] Rolled(bool[] values, int shift)
+        {
+            bool[] rolled = new bool[values.Length];
+            Array.Copy(values, shift, rolled, 0, values.Length - shift);
+            Array.Copy(values, 0, rolled, values.Length - shift, shift);
+            return rolled;
+        }
+        #endregion
+
+        #region Helper Function (First False)
+        /// <summary>
+        /// index of the first false value; 0 if all are true
+        /// </summary>
+        public static int FirstFalse(bool[] values)
+        {
+            return Math.Max(0, Array.IndexOf(values, false));
+        }
+        #endregion
+
+        #region Helper Function (Mod)
+        /// <summary>
+        /// value modulo count, 0 .. count - 1 also for a negative value
+        /// </summary>
+        public static int Mod(int value, int count)
+        {
+            return (value % count + count) % count;
+        }
+        #endregion
+
+        #region Helper Function (Angle Difference)
+        /// <summary>
+        /// size of the angle between two azimuths, 0 .. 180 deg
+        /// </summary>
+        public static double AngleDifference(double a, double b)
+        {
+            double turned = (a - b + 180.0) % 360.0;
+            return Math.Abs(((turned < 0) ? turned + 360.0 : turned) - 180.0);
         }
         #endregion
     }

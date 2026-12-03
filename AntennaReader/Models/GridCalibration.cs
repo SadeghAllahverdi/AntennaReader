@@ -54,7 +54,7 @@ namespace AntennaReader.Models
         public int SpokeCount { get; set; }
         public double? SpokeStepDeg { get; set; }        // null with fewer than 3 spokes
         public bool SpokesRegular { get; set; }
-        public List<double> SpokeAnglesDeg { get; set; } = new List<double>(); // of the lattice, RotationDeg included; fewer than 3 spokes -> as detected
+        public List<double> SpokeAnglesDeg { get; set; } = new List<double>(); // of a regular lattice, RotationDeg included; else as detected
         public ScaleHypothesis ScaleHypothesis { get; set; } = ScaleHypothesis.Unknown;
         public List<int> RingValuesDb { get; set; } = new List<int>();         // Field only: dB at every ring, outermost first (0)
         public List<OuterRingInk> RingInkBeyondOuter { get; set; } = new List<OuterRingInk>();

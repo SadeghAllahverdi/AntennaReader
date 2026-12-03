@@ -63,7 +63,7 @@ namespace AntennaReader.Services
             public double PhaseDeg { get; set; }       // in (-step/2, step/2]
             public bool Regular { get; set; }
             public int DetectedCount { get; set; }
-            public List<double> AnglesDeg { get; set; } = new List<double>(); // of the lattice; fewer than 3 spokes -> as detected
+            public List<double> AnglesDeg { get; set; } = new List<double>(); // of a regular lattice; else as detected
         }
 
         /// <summary>
@@ -944,8 +944,12 @@ namespace AntennaReader.Services
             lattice.Count = count;
             lattice.StepDeg = step;
             lattice.PhaseDeg = phase;
-            lattice.AnglesDeg = Enumerable.Range(0, count).Select(i => (phase + i * step + 360.0) % 360.0).ToList();
             lattice.Regular = maxError < 0.25 * step && occupied.Count >= 0.8 * count;
+            if (lattice.Regular)
+            {
+                // (Python takes the lattice of irregular spokes too, which puts spokes where there are none)
+                lattice.AnglesDeg = Enumerable.Range(0, count).Select(i => (phase + i * step + 360.0) % 360.0).ToList();
+            }
             return lattice;
         }
         #endregion

@@ -165,7 +165,7 @@ namespace AntennaReader.Services
             // 3. with a margin
             int margin = Math.Max(1, (int)Math.Round(MarginStrokeWidths * strokeWidth));
             bool[] ringRow = new bool[rows];
-            foreach ((int start, int end) in Runs(candidate))
+            foreach ((int start, int end) in NumericHelpers.Runs(candidate))
             {
                 for (int r = Math.Max(0, start - margin); r < Math.Min(rows, end + margin); r++)
                 {
@@ -209,7 +209,7 @@ namespace AntennaReader.Services
                     bool isInk = false;
                     for (int offset = -Grow; offset <= Grow && !isInk; offset++)
                     {
-                        isInk = polarInk[Mod(j + offset, ColumnCount) * rows + r];
+                        isInk = polarInk[NumericHelpers.Mod(j + offset, ColumnCount) * rows + r];
                     }
                     if (isInk) inkCount++;
                 }
@@ -217,14 +217,14 @@ namespace AntennaReader.Services
             }
 
             // 3. every run of such columns on the lattice -> a zone as wide as the spoke plus the slack
-            int shift = FirstFalse(spokeColumn);
+            int shift = NumericHelpers.FirstFalse(spokeColumn);
             double slack = Math.Max(2.0, SlackStrokeWidths * strokeWidth);
             double meanRow = bandRows.Average();
-            foreach ((int start, int end) in Runs(Rolled(spokeColumn, shift)))
+            foreach ((int start, int end) in NumericHelpers.Runs(NumericHelpers.Rolled(spokeColumn, shift)))
             {
                 double column = (start + end - 1) / 2.0 + shift;
                 double azimuth = column * 360.0 / ColumnCount + calibration.RotationDeg;
-                if (calibration.SpokeAnglesDeg.Count > 0 && calibration.SpokeAnglesDeg.Min(a => AngleDifference(azimuth, a)) > LatticeToleranceDeg) continue;
+                if (calibration.SpokeAnglesDeg.Count > 0 && calibration.SpokeAnglesDeg.Min(a => NumericHelpers.AngleDifference(azimuth, a)) > LatticeToleranceDeg) continue;
                 double widthPx = Math.Max(1.0, end - start - 2 * Grow) / ColumnsPerRadian * meanRow;
                 double[] halfWidths = new double[rows];
                 for (int r = 0; r < rows; r++)
@@ -271,7 +271,7 @@ namespace AntennaReader.Services
                 List<bool[]> partners = new List<bool[]>();
                 for (int turn = 90; turn <= 270; turn += 90)
                 {
-                    double[] distances = azimuths.Select(azimuth => AngleDifference(azimuth - azimuths[i], turn)).ToArray();
+                    double[] distances = azimuths.Select(azimuth => NumericHelpers.AngleDifference(azimuth - azimuths[i], turn)).ToArray();
                     int nearest = Array.IndexOf(distances, distances.Min());
                     if (distances[nearest] <= PartnerToleranceDeg) partners.Add(present[nearest]);
                 }
@@ -342,12 +342,12 @@ namespace AntennaReader.Services
                 {
                     for (int j = (int)Math.Ceiling(zone.Column - zone.HalfWidths[r]); j <= zone.Column + zone.HalfWidths[r]; j++)
                     {
-                        inZone[Mod(j, ColumnCount) * rows + r] = true;
-                        zoneColumn[Mod(j, ColumnCount)] = true;
+                        inZone[NumericHelpers.Mod(j, ColumnCount) * rows + r] = true;
+                        zoneColumn[NumericHelpers.Mod(j, ColumnCount)] = true;
                     }
                 }
             }
-            int shift = FirstFalse(zoneColumn);
+            int shift = NumericHelpers.FirstFalse(zoneColumn);
 
             // 2. per row the runs of zone ink that hold radial ink
             bool[] candidate = new bool[polarInk.Length];
@@ -358,7 +358,7 @@ namespace AntennaReader.Services
                 {
                     zoneInk[j] = polarInk[j * rows + r] && inZone[j * rows + r];
                 }
-                foreach ((int start, int end) in Runs(Rolled(zoneInk, shift)))
+                foreach ((int start, int end) in NumericHelpers.Runs(NumericHelpers.Rolled(zoneInk, shift)))
                 {
                     bool isRadial = false;
                     for (int j = start; j < end; j++)
@@ -393,7 +393,7 @@ namespace AntennaReader.Services
             List<(int Pixel, double X, double Y)> zonePixels = new List<(int Pixel, double X, double Y)>();
             for (int j = centre - span; j <= centre + span; j++)
             {
-                int start = Mod(j, ColumnCount) * rows;
+                int start = NumericHelpers.Mod(j, ColumnCount) * rows;
                 double sin = Math.Sin(j / ColumnsPerRadian);
                 double cos = Math.Cos(j / ColumnsPerRadian);
                 for (int r = 0; r < rows; r++)
@@ -512,68 +512,6 @@ namespace AntennaReader.Services
                 blob[i] = extent < BlobFraction * rOuterWork;
             }
             return blob;
-        }
-        #endregion
-
-        #region Helper Function (Runs)
-        /// <summary>
-        /// start and exclusive end of every run of true values (port of trace._runs)
-        /// </summary>
-        private static List<(int Start, int End)> Runs(bool[] values)
-        {
-            List<(int Start, int End)> runs = new List<(int Start, int End)>();
-            int start = 0;
-            for (int i = 1; i <= values.Length; i++)
-            {
-                if (i < values.Length && values[i] == values[start]) continue;
-                if (values[start]) runs.Add((start, i));
-                start = i;
-            }
-            return runs;
-        }
-        #endregion
-
-        #region Helper Function (Rolled)
-        /// <summary>
-        /// the same values starting at index shift, so that a run over the ends becomes one
-        /// </summary>
-        private static bool[] Rolled(bool[] values, int shift)
-        {
-            bool[] rolled = new bool[values.Length];
-            Array.Copy(values, shift, rolled, 0, values.Length - shift);
-            Array.Copy(values, 0, rolled, values.Length - shift, shift);
-            return rolled;
-        }
-        #endregion
-
-        #region Helper Function (First False)
-        /// <summary>
-        /// index of the first false value; 0 if all are true
-        /// </summary>
-        private static int FirstFalse(bool[] values)
-        {
-            return Math.Max(0, Array.IndexOf(values, false));
-        }
-        #endregion
-
-        #region Helper Function (Mod)
-        /// <summary>
-        /// value modulo count, 0 .. count - 1 also for a negative value
-        /// </summary>
-        private static int Mod(int value, int count)
-        {
-            return (value % count + count) % count;
-        }
-        #endregion
-
-        #region Helper Function (Angle Difference)
-        /// <summary>
-        /// size of the angle between two azimuths, 0 .. 180 deg
-        /// </summary>
-        private static double AngleDifference(double a, double b)
-        {
-            double turned = (a - b + 180.0) % 360.0;
-            return Math.Abs(((turned < 0) ? turned + 360.0 : turned) - 180.0);
         }
         #endregion
     }

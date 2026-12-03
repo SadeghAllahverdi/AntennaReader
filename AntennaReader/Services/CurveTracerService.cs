@@ -62,13 +62,16 @@ namespace AntennaReader.Services
             using Mat work = new Mat();
             (int k, int half, int rows) = Frame(imageBgr, calibration, work);
             double rOuterWork = k * calibration.RingRadiiY[0];
-            (double[] cost, double strokeWidth, List<(int Column, double AzimuthDeg, double Row)> tipCandidates) =
+            (double[] cost, bool[] curveInk, double strokeWidth, List<(int Column, double AzimuthDeg, double Row)> tipCandidates) =
                 CostMap(work, k, half, rows, rOuterWork, calibration, curveStrokeIndex);
             return new TracePreparation
             {
                 Calibration = calibration,
                 Cost = cost,
                 Rows = rows,
+                Ink = curveInk,
+                Half = half,
+                IsDark = curveStrokeIndex == GridCalibration.DarkCurve,
                 UpscaleFactor = k,
                 StrokeWidth = strokeWidth,
                 LowestRow = (int)Math.Round(InnerFraction * rOuterWork),
@@ -277,10 +280,10 @@ namespace AntennaReader.Services
 
         #region Helper Function (Cost Map)
         /// <summary>
-        /// polar cost of a curve, the stroke width of its ink and its tip candidates (port of trace._prepare): the curve's ink, the ink that
+        /// polar cost of a curve, its ink, the stroke width of its ink and its tip candidates (port of trace._prepare): the curve's ink, the ink that
         /// is only cheap to cross and, for a dark curve, the solid grid, put together by BuildCost
         /// </summary>
-        private static (double[] Cost, double StrokeWidth, List<(int Column, double AzimuthDeg, double Row)> TipCandidates) CostMap(Mat work, int k, int half, int rows, double rOuterWork, GridCalibration calibration, int curveStrokeIndex)
+        private static (double[] Cost, bool[] CurveInk, double StrokeWidth, List<(int Column, double AzimuthDeg, double Row)> TipCandidates) CostMap(Mat work, int k, int half, int rows, double rOuterWork, GridCalibration calibration, int curveStrokeIndex)
         {
             const int ChromaColoured = 30; // max - min channel from which a pixel counts as coloured
 
@@ -350,17 +353,17 @@ namespace AntennaReader.Services
 
             // 4. the solid grid in a dark curve's ink -> cost
             bool[]? grid = isDark ? DarkCurveService.StructuralGrid(curve, half, rows, k, rOuterWork, calibration, strokeWidth) : null;
-            (double[] cost, List<(int Column, double AzimuthDeg, double Row)> tipCandidates) = BuildCost(curve, ink, grid, half, rows, rOuterWork, strokeWidth);
-            return (cost, strokeWidth, tipCandidates);
+            (double[] cost, bool[] curveInk, List<(int Column, double AzimuthDeg, double Row)> tipCandidates) = BuildCost(curve, ink, grid, half, rows, rOuterWork, strokeWidth);
+            return (cost, curveInk, strokeWidth, tipCandidates);
         }
         #endregion
 
         #region Helper Function (Build Cost)
         /// <summary>
-        /// polar cost and tip candidates (port of trace._build_cost): curve ink cheap, cheapest on its centre line; other ink cheap to cross;
+        /// polar cost, curve ink with bridges and tip candidates (port of trace._build_cost): curve ink cheap, cheapest on its centre line; other ink cheap to cross;
         /// paper expensive. grid: the solid grid in a dark curve's ink; null for a coloured curve -> no grid, bridges and blobs
         /// </summary>
-        private static (double[] Cost, List<(int Column, double AzimuthDeg, double Row)> TipCandidates) BuildCost(byte[] curve, bool[] ink, bool[]? grid, int half, int rows, double rOuterWork, double strokeWidth)
+        private static (double[] Cost, bool[] CurveInk, List<(int Column, double AzimuthDeg, double Row)> TipCandidates) BuildCost(byte[] curve, bool[] ink, bool[]? grid, int half, int rows, double rOuterWork, double strokeWidth)
         {
             const double SpeckArea = 0.5;       // curve pieces smaller than this * stroke width^2 (and than 4 px) are specks
             const float CostOtherInk = 0.30f;   // solid grid, other colours, text
@@ -394,9 +397,11 @@ namespace AntennaReader.Services
             bool[] bridge = (grid != null) ? DarkCurveService.Bridges(kept, grid, size, strokeWidth) : new bool[size * size];
             bool[] blob = (grid != null) ? DarkCurveService.Blobs(kept, bridge, size, rOuterWork) : new bool[size * size];
             byte[] strokes = new byte[size * size];
+            bool[] curveInk = new bool[size * size];
             for (int i = 0; i < strokes.Length; i++)
             {
                 if (!blob[i]) strokes[i] = kept[i];
+                curveInk[i] = strokes[i] != 0 || bridge[i];
             }
 
             // 3. cartesian cost (float, as the Python)
@@ -437,7 +442,7 @@ namespace AntennaReader.Services
             }
 
             // 5. tip candidates: dead ends of the strokes that end in paper (any ink, also the curve's own specks, is not paper)
-            return (cost, FindTips(strokes, ink, size, half, rOuterWork, strokeWidth));
+            return (cost, curveInk, FindTips(strokes, ink, size, half, rOuterWork, strokeWidth));
         }
         #endregion
 
@@ -619,7 +624,7 @@ namespace AntennaReader.Services
         /// <summary>
         /// mean stroke width of a mask: area / skeleton length (port of trace._stroke_width)
         /// </summary>
-        private static double StrokeWidth(byte[] mask, int size)
+        internal static double StrokeWidth(byte[] mask, int size)
         {
             int area = 0;
             int length = 0;
