@@ -132,7 +132,20 @@ namespace AntennaReader
         public IReadOnlyList<(double AzimuthDeg, double RadiusPx)> Anchors { get; private set; } = new List<(double AzimuthDeg, double RadiusPx)>(); // replaced, never changed
         public IReadOnlyList<(double AzimuthDeg, double RadiusPx)> AutoTips { get; private set; } = new List<(double AzimuthDeg, double RadiusPx)>(); // null tips the tracer pinned by itself; replaced with the anchors
         public IReadOnlyList<double> RejectedTipsDeg { get; private set; } = new List<double>(); // azimuths of tips the user removed or moved; replaced with the anchors
-        public TraceCheck? Check { get; private set; } // doubtful places of the traced curve; null -> no traced curve
+        private TraceCheck? _check = null;
+        public TraceCheck? Check // doubtful places of the traced curve; null -> no traced curve
+        {
+            get
+            {
+                return this._check;
+            }
+            private set
+            {
+                this._check = value;
+                CheckChanged?.Invoke();
+            }
+        }
+        public event Action? CheckChanged; // a new trace, an undo or other values replaced the check
         public event Action<IReadOnlyList<(double AzimuthDeg, double RadiusPx)>, IReadOnlyList<double>>? CurveEdited; // the user changed the traced curve: new anchors, new rejected tips
         private bool _CanEditCurve
         {
@@ -141,7 +154,20 @@ namespace AntennaReader
                 return this._isLocked && this.CurvePreparation != null && this.CurveCalibration() != null;
             }
         }
-        public Func<GridCalibration>? ScaleGrid { get; set; } // set while the scale panel is open: the grid whose two outer rings it asks about
+        public Func<GridCalibration>? ScaleGrid { get; set; } // set while the ring numbers are asked: the grid whose two outer rings they belong to
+        private bool _isOverlayHidden = false;
+        public bool IsOverlayHidden // only the background image is drawn, so that the plot under the lines can be seen
+        {
+            get
+            {
+                return this._isOverlayHidden;
+            }
+            set
+            {
+                this._isOverlayHidden = value;
+                InvalidateVisual();
+            }
+        }
         public InterpolationMode InterpolationMode
         {
             get
@@ -543,8 +569,8 @@ namespace AntennaReader
                 dc.Pop();
                 dc.Pop();
             }
-            // check if there is a diagram defined
-            if (this._startPoint == null || this._endPoint == null)
+            // check if there is a diagram defined and shown
+            if (this._startPoint == null || this._endPoint == null || this._isOverlayHidden)
             {
                 // remove all transforms and return
                 dc.Pop();
@@ -585,7 +611,7 @@ namespace AntennaReader
                 // draw label
                 dc.DrawText(text, new Point(tx - text.Width / 2, ty - text.Height / 2));
             }
-            // while the scale panel is open: only the two rings it asks about, so the user reads the numbers off the right ones
+            // while the ring numbers are asked: only those two rings, so the user reads the numbers off the right ones
             if (this.ScaleGrid != null)
             {
                 GridCalibration grid = this.ScaleGrid();

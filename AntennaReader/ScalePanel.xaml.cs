@@ -11,9 +11,8 @@ using AntennaReader.Services;
 namespace AntennaReader
 {
     /// <summary>
-    /// panel on the main window (not a dialog, so the user can zoom while reading the plot): asks for the numbers of the outermost
-    /// ring and the next ring inward, checks them live against all detected rings and, when coloured lines go round much of the
-    /// plot, asks which line is the pattern
+    /// part of the toolbar, shown after a grid was detected: the numbers of the outermost ring and the next ring inward, checked
+    /// live against all detected rings (a warning sign tells what does not fit), and one dot per line that can be the pattern
     /// </summary>
     public partial class ScalePanel : UserControl
     {
@@ -22,7 +21,10 @@ namespace AntennaReader
         public GridCalibration? Calibration => this.CurrentGrid?.Invoke(); // the grid the scale is for, read at every check
         public RadialScale? Scale { get; private set; }          // set when both numbers can be read
         public int CurveStrokeIndex { get; private set; } = GridCalibration.DarkCurve; // the curve to trace: index into the calibration's ColourStrokes or DarkCurve
-        public event Action? Applied;                            // the user accepted the scale (and the curve)
+        public bool IsOpen => this.CurrentGrid != null;           // a detected grid waits for its scale
+        public bool IsReady => this.Scale != null && (CurveDots.Children.Count == 0 || CurveDots.Children.OfType<RadioButton>().Any(dot => dot.IsChecked == true));
+        public event Action? ReadyChanged;                       // the scale or the chosen curve changed
+        private List<string> _outerRingWarnings = new List<string>(); // the detection's doubts about the outer ring, shown with the check
         #endregion
 
         #region Constructor
@@ -47,21 +49,14 @@ namespace AntennaReader
             this.CurrentGrid = currentGrid;
             this.Scale = null;
             this.CurveStrokeIndex = GridCalibration.DarkCurve;
-            OuterBox.Text = string.Empty;
-            NextBox.Text = string.Empty;
-            CheckText.Text = string.Empty;
-            CurveBox.Items.Clear();
-            CurveLabel.Visibility = Visibility.Collapsed;
-            CurveBox.Visibility = Visibility.Collapsed;
+            CurveDots.Children.Clear();
 
             // 2. hint and outer-ring warnings
-            HintText.Text = SpacingHint(calibration);
-            List<string> outerRingWarnings = calibration.Warnings
+            ScaleIcon.ToolTip = "Type the numbers of the two magenta rings, outer first.\n" + SpacingHint(calibration);
+            this._outerRingWarnings = calibration.Warnings
                 .Where(w => w.StartsWith(GridDetectionService.WarnCutOff, StringComparison.Ordinal) ||
                             w.StartsWith(GridDetectionService.WarnRingMissing, StringComparison.Ordinal))
                 .ToList();
-            WarningText.Text = string.Join("\n", outerRingWarnings);
-            WarningText.Visibility = (outerRingWarnings.Count > 0) ? Visibility.Visible : Visibility.Collapsed;
 
             // 3. curves: the coloured lines that go round much of the plot, plus the black line; no coloured line -> the black line, not asked
             List<int> curves = Enumerable.Range(0, calibration.ColourStrokes.Count)
@@ -72,19 +67,52 @@ namespace AntennaReader
                 foreach (int i in curves)
                 {
                     ColourStroke stroke = calibration.ColourStrokes[i];
-                    CurveBox.Items.Add(new ComboBoxItem { Content = $"{stroke.Name} line ({100 * stroke.AngularCoverage:0} % of the circle)", Tag = i });
+                    Color colour = Color.FromRgb((byte)stroke.MeanRgb[0], (byte)stroke.MeanRgb[1], (byte)stroke.MeanRgb[2]);
+                    AddCurveDot(i, colour, $"{stroke.Name} line ({100 * stroke.AngularCoverage:0} % of the circle)");
                 }
-                CurveBox.Items.Add(new ComboBoxItem { Content = "black or grey line", Tag = GridCalibration.DarkCurve });
-                CurveLabel.Visibility = Visibility.Visible;
-                CurveBox.Visibility = Visibility.Visible;
+                AddCurveDot(GridCalibration.DarkCurve, Colors.Black, "black or grey line");
                 if (curves.Count == 1 && calibration.ColourStrokes[curves[0]].AngularCoverage >= CurveSureCoverage)
                 {
-                    CurveBox.SelectedIndex = 0;
+                    ((RadioButton)CurveDots.Children[0]).IsChecked = true;
                 }
             }
-            UpdateApplyButton();
+
+            // 4. empty boxes last: clearing them runs the check
+            OuterBox.Text = string.Empty;
+            NextBox.Text = string.Empty;
+            CheckRingLabels();
             this.Visibility = Visibility.Visible;
             OuterBox.Focus();
+        }
+        #endregion
+
+        #region Helper Function (Close)
+        /// <summary>
+        /// hides the panel: no detected grid -> the manual workflow
+        /// </summary>
+        public void Close()
+        {
+            this.CurrentGrid = null;
+            this.Visibility = Visibility.Collapsed;
+            ReadyChanged?.Invoke();
+        }
+        #endregion
+
+        #region Helper Function (Add Curve Dot)
+        /// <summary>
+        /// one dot in the colour of a line that can be the pattern; clicking it chooses the line
+        /// </summary>
+        private void AddCurveDot(int strokeIndex, Color colour, string description)
+        {
+            RadioButton dot = new RadioButton
+            {
+                Style = (Style)FindResource("CurveDot"),
+                Background = new SolidColorBrush(colour),
+                ToolTip = "Trace the " + description,
+                Tag = strokeIndex
+            };
+            dot.Checked += CurveDot_Checked;
+            CurveDots.Children.Add(dot);
         }
         #endregion
 
@@ -119,82 +147,52 @@ namespace AntennaReader
 
         #region Helper Function (Check Ring Labels)
         /// <summary>
-        /// scale from the two numbers and the rings of the current grid (the user's ellipse counts), with what does not fit
+        /// scale from the two numbers and the rings of the current grid (the user's ellipse counts), with what does not fit: a green
+        /// sign when all fits, a warning sign with the reasons on hover otherwise. public: Apply checks once more, because the user
+        /// may have moved the ellipse after typing
         /// </summary>
-        private void CheckRingLabels()
+        public void CheckRingLabels()
         {
+            // 1. the scale, and what does not fit
             this.Scale = null;
-            CheckText.Text = string.Empty;
+            List<string> problems = new List<string>(this._outerRingWarnings);
+            string law = string.Empty;
             GridCalibration? calibration = this.Calibration;
             if (calibration != null && TryReadNumber(OuterBox.Text, out double outer) && TryReadNumber(NextBox.Text, out double next))
             {
                 try
                 {
-                    List<string> problems = new List<string>();
-                    RadialScale scale = RadialScale.FromOuterRings(calibration.RingRadiiY, outer, next, problems);
-                    string law = (scale.Law == ScaleLaw.Field)
+                    this.Scale = RadialScale.FromOuterRings(calibration.RingRadiiY, outer, next, problems);
+                    law = (this.Scale.Law == ScaleLaw.Field)
                         ? "Field strength scale (radius proportional to E/Emax)"
-                        : $"Evenly spaced dB scale ({scale.InnerDb - scale.OuterDb:0.##} dB per ring)";
-                    CheckText.Foreground = (problems.Count == 0) ? Brushes.Green : Brushes.DarkRed;
-                    CheckText.Text = (problems.Count == 0)
-                        ? $"{law}: fits all {calibration.RingRadiiY.Count} rings."
-                        : $"{law}. Please check:\n" + string.Join("\n", problems);
-                    this.Scale = scale;
+                        : $"Evenly spaced dB scale ({this.Scale.InnerDb - this.Scale.OuterDb:0.##} dB per ring)";
                 }
                 catch (Exception ex)
                 {
-                    CheckText.Foreground = Brushes.DarkRed;
-                    CheckText.Text = ex.Message;
+                    problems.Add(ex.Message);
                 }
             }
-            UpdateApplyButton();
+
+            // 2. the sign: nothing before both numbers are read, unless the detection already doubts the outer ring
+            bool fits = this.Scale != null && problems.Count == 0;
+            CheckIcon.Visibility = (fits || problems.Count > 0) ? Visibility.Visible : Visibility.Collapsed;
+            CheckPath.Data = (Geometry)FindResource(fits ? "IconFits" : "IconWarning");
+            CheckPath.Fill = (Brush)FindResource(fits ? "FitsBrush" : "WarningBrush");
+            CheckIcon.ToolTip = fits
+                ? $"{law}: fits all {calibration!.RingRadiiY.Count} rings."
+                : string.Join("\n", new[] { law }.Concat(problems).Where(line => line.Length > 0));
+            ReadyChanged?.Invoke();
         }
         #endregion
 
-        #region Selection Changed -> Curve
+        #region Checked -> Curve Dot
         /// <summary>
         /// the curve the user picked
         /// </summary>
-        private void CurveBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
+        private void CurveDot_Checked(object sender, RoutedEventArgs e)
         {
-            this.CurveStrokeIndex = (CurveBox.SelectedItem is ComboBoxItem item && item.Tag is int strokeIndex) ? strokeIndex : GridCalibration.DarkCurve;
-            UpdateApplyButton();
-        }
-        #endregion
-
-        #region Helper Function (Update Apply Button)
-        /// <summary>
-        /// Apply needs a readable scale and, when curves are offered, a chosen one (the black line counts)
-        /// </summary>
-        private void UpdateApplyButton()
-        {
-            ApplyButton.IsEnabled = this.Scale != null && (CurveBox.Items.Count == 0 || CurveBox.SelectedItem != null);
-        }
-        #endregion
-
-        #region Click -> Apply
-        /// <summary>
-        /// accepts the scale; checked once more first, because the user may have moved the ellipse after typing. problems do not block
-        /// </summary>
-        private void Apply_Click(object sender, RoutedEventArgs e)
-        {
-            CheckRingLabels();
-            if (!ApplyButton.IsEnabled)
-            {
-                return;
-            }
-            this.Visibility = Visibility.Collapsed;
-            Applied?.Invoke();
-        }
-        #endregion
-
-        #region Click -> Close
-        /// <summary>
-        /// closes the panel without a scale -> the manual workflow (Ctrl+M, Ctrl+L)
-        /// </summary>
-        private void Close_Click(object sender, RoutedEventArgs e)
-        {
-            this.Visibility = Visibility.Collapsed;
+            this.CurveStrokeIndex = (int)((RadioButton)sender).Tag;
+            ReadyChanged?.Invoke();
         }
         #endregion
 

@@ -6,7 +6,7 @@
         xmlns:local="clr-namespace:AntennaReader"
         mc:Ignorable="d"
         Title="PlotLeser"
-        Height="800" Width="1000"
+        Height="900" Width="1400" MinHeight="600" MinWidth="1100"
         WindowStartupLocation="CenterScreen">
 
     <Window.InputBindings>
@@ -16,15 +16,11 @@
         <KeyBinding Key="O" Modifiers="Ctrl+Shift" Command="{x:Static local:MainWindow.OpenDBCommand}"/>
         <KeyBinding Key="S" Modifiers="Ctrl+Shift" Command="{x:Static local:MainWindow.SaveDBCommand}"/>
 
-        <KeyBinding Key="L" Modifiers="Ctrl" Command="{x:Static local:MainWindow.LockDiagramCommand}"/>
+        <KeyBinding Key="L" Modifiers="Ctrl" Command="{x:Static local:MainWindow.ApplyOrEditCommand}"/>
         <KeyBinding Key="F" Modifiers="Ctrl" Command="{x:Static local:MainWindow.ToggleScaleModeCommand}"/>
 
-        <KeyBinding Key="H" Modifiers="Ctrl" Command="{x:Static local:MainWindow.AutoExtractCurveSPCommand}"/>
-        <KeyBinding Key="H" Modifiers="Ctrl+Alt" Command="{x:Static local:MainWindow.AutoExtractCurveSPDebugCommand}"/>
-        <KeyBinding Key="J" Modifiers="Ctrl" Command="{x:Static local:MainWindow.AutoExtractCurveFourierCommand}"/>
-        <KeyBinding Key="J" Modifiers="Ctrl+Alt" Command="{x:Static local:MainWindow.AutoExtractCurveFourierDebugCommand}"/>
-
-        <KeyBinding Key="B" Modifiers="Shift" Command="{x:Static local:MainWindow.LabelForMLCommand}"/>
+        <KeyBinding Key="H" Modifiers="Ctrl" Command="{x:Static local:MainWindow.TraceCurveCommand}"/>
+        <KeyBinding Key="H" Modifiers="Ctrl+Alt" Command="{x:Static local:MainWindow.TraceCurveDebugCommand}"/>
 
         <KeyBinding Key="D" Modifiers="Ctrl+Shift" Command="{x:Static local:MainWindow.DeleteDiagramCommand}"/>
         <KeyBinding Key="P" Modifiers="Ctrl+Shift" Command="{x:Static local:MainWindow.DeletePointsCommand}"/>
@@ -39,85 +35,106 @@
     <Grid>
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
             <RowDefinition Height="*"/>
         </Grid.RowDefinitions>
 
-        <Border Grid.Row="0" Panel.ZIndex="1" Background="Transparent">
-            <DockPanel LastChildFill="True">
+        <!-- menu: the rare commands -->
+        <DockPanel Grid.Row="0" LastChildFill="True" Background="White">
+            <TextBlock x:Name="AntennaNameText"
+                       DockPanel.Dock="Right"
+                       Margin="12,0,12,0"
+                       VerticalAlignment="Center"
+                       FontWeight="Bold"
+                       Text="No antenna loaded"/>
 
-                <TextBlock x:Name="AntennaNameText"
-                           DockPanel.Dock="Right"
-                           Margin="12,0,12,0"
-                           VerticalAlignment="Center"
-                           FontWeight="Bold"
-                           Text="No antenna loaded"/>
+            <Menu DockPanel.Dock="Left" Background="Transparent">
+                <MenuItem Header="File">
+                    <MenuItem Header="Open Image (Ctrl + O)" Click="OpenImage_Click"/>
+                    <MenuItem Header="Delete Image (Ctrl + D)" Click="DeleteBackgroundImageFromCanvas_Click"/>
+                    <Separator/>
+                    <MenuItem Header="Open Database Browser (Ctrl + Shift + O)" Click="OpenDB_Click"/>
+                    <MenuItem Header="Save to Database (Ctrl + Shift + S)" Click="SaveDB_Click"/>
+                    <Separator/>
+                    <MenuItem Header="Open Image Folder" Click="OpenImageFolder_Click"/>
+                    <MenuItem Header="Open Debug Folder" Click="OpenDebugFolder_Click"/>
+                    <MenuItem Header="Open Extract Folder" Click="OpenExportFolder_Click"/>
+                </MenuItem>
 
-                <TextBlock x:Name="LockStatusText"
-                           DockPanel.Dock="Right"
-                           Margin="12,0,12,0"
-                           VerticalAlignment="Center"
-                           FontWeight="Bold"
-                           Foreground="LimeGreen"
-                           Text="Unlocked"/>
+                <MenuItem Header="Edit">
+                    <MenuItem Header="Undo (Ctrl + Z)" Click="Undo_Click"/>
+                    <MenuItem Header="Redo (Ctrl + Y)" Click="Redo_Click"/>
+                    <Separator/>
+                    <MenuItem Header="Detect Grid Again" Click="Detect_Click"/>
+                    <MenuItem x:Name="ApplyMenuItem" Header="Apply (Ctrl + L)" Click="ApplyOrEdit_Click"/>
+                    <MenuItem Header="Trace Curve Again (Ctrl + H)" Click="TraceCurve_Click"/>
+                    <MenuItem Header="Trace With Debug Pictures (Ctrl + Alt + H)" Click="TraceCurveDebug_Click"/>
+                    <Separator/>
+                    <MenuItem Header="Delete All Points (Ctrl + Shift + P)" Click="DeletePoints_Click"/>
+                    <MenuItem Header="Delete Diagram (Ctrl + Shift + D)" Click="DeleteDiagram_Click"/>
+                </MenuItem>
 
-                <Menu DockPanel.Dock="Left" Background="Transparent">
-                    <MenuItem Header="File">
-                        <MenuItem Header="Open Image (Ctrl + O)" Click="OpenImage_Click"/>
-                        <MenuItem Header="Delete Image (Ctrl + D)" Click="DeleteBackgroundImageFromCanvas_Click"/>
-                        <Separator/>
-                        <MenuItem Header="Open Image Folder" Click="OpenImageFolder_Click"/>
-                        <MenuItem Header="Open Debug Folder" Click="OpenDebugFolder_Click"/>
-                        <MenuItem Header="Open Extract Folder" Click="OpenExportFolder_Click"/>
+                <MenuItem Header="View">
+                    <MenuItem x:Name="OverlayMenuItem" Header="Hide Lines (hold Space)" IsCheckable="True" Click="Overlay_Click"/>
+                    <MenuItem Header="Toggle Scale Mode (Ctrl + F)" Click="ToggleScaleMode_Click"/>
+                </MenuItem>
+
+                <MenuItem Header="Settings">
+                    <MenuItem Header="Diagram Settings... (Ctrl + M)" Click="OpenSettings_Click"/>
+                    <MenuItem Header="Manage Preferences... (Ctrl + Shift + M)" Click="OpenPreferences_Click"/>
+                    <Separator/>
+                    <MenuItem x:Name="TracingMethodMenu" Header="Tracing Method">
+                        <MenuItem Header="Detected Grid" Tag="DetectedGrid" IsChecked="True" Click="TracingMethod_Click"/>
+                        <MenuItem Header="Shortest Path (old)" Tag="ShortestPath" Click="TracingMethod_Click"/>
+                        <MenuItem Header="Fourier (old)" Tag="Fourier" Click="TracingMethod_Click"/>
                     </MenuItem>
+                </MenuItem>
+            </Menu>
+        </DockPanel>
 
-                    <MenuItem Header="Database">
-                        <MenuItem Header="Open Database Browser (Ctrl + Shift + O)" Click="OpenDB_Click"/>
-                        <MenuItem Header="Save to Database (Ctrl + Shift + S)" Click="SaveDB_Click"/>
-                    </MenuItem>
+        <!-- toolbar: the steps of a diagram from left to right -->
+        <Border Grid.Row="1" Background="#F3F3F3" BorderBrush="#E0E0E0" BorderThickness="0,1">
+            <StackPanel Orientation="Horizontal" Margin="4,2">
+                <Button Style="{StaticResource IconButton}" Click="OpenImage_Click" ToolTip="Open image (Ctrl + O)">
+                    <Path Data="{StaticResource IconOpen}" Style="{StaticResource Icon}"/>
+                </Button>
+                <Button Style="{StaticResource IconButton}" Click="Detect_Click" ToolTip="Detect the grid again">
+                    <Path Data="{StaticResource IconDetect}" Style="{StaticResource Icon}"/>
+                </Button>
+                <Rectangle Style="{StaticResource ToolbarSeparator}"/>
 
-                    <MenuItem Header="Diagram">
-                        <MenuItem x:Name="LockButton" Header="Lock (Ctrl + L)" Click="LockDiagram_Click"/>
-                        <Separator/>
-                        <MenuItem Header="Auto Extract Curve (Ctrl + H)" Click="AutoExtractCurveSP_Click"/>
-                        <MenuItem Header="Auto Extract Curve (Ctrl + Alt + H)" Click="AutoExtractCurveSPDebug_Click"/>
-                        <MenuItem Header="Auto Extract Curve (Ctrl + J)" Click="AutoExtractCurveFourier_Click"/>
-                        <MenuItem Header="Auto Extract Curve (Ctrl + Alt + J)" Click="AutoExtractCurveFourierDebug_Click"/>
-                        <Separator/>
-                        <MenuItem Header="Label For ML Training" Click="LabelForML_Click"/>
-                        <Separator/>
-                        <MenuItem x:Name="EqoDistButton" Header="Toggle Scale Mode (Ctrl + F)" Click="ToggleScaleMode_Click"/>
-                        <MenuItem Header="Delete (Ctrl + Shift + D)" Click="DeleteDiagram_Click"/>
-                        <MenuItem Header="Delete All Points (Ctrl + Shift + P)" Click="DeletePoints_Click"/>
-                        <MenuItem Header="Diagram Settings... (Ctrl + M)" Click="OpenSettings_Click"/>
-                        <MenuItem Header="Manage Preferences... (Ctrl + Shift + M)" Click="OpenPreferences_Click"/>
-                    </MenuItem>
+                <local:ScalePanel x:Name="scalePanel" Visibility="Collapsed"/>
+                <Button x:Name="ApplyButton" Style="{StaticResource IconButton}" Click="ApplyOrEdit_Click">
+                    <Path x:Name="ApplyIcon" Data="{StaticResource IconApply}" Style="{StaticResource Icon}"/>
+                </Button>
+                <Rectangle Style="{StaticResource ToolbarSeparator}"/>
 
-                    <MenuItem Header="Interpolation Mode">
-                        <MenuItem Header="Monotone"    Click="InterpMode_Click" Tag="Monotone"/>
-                        <MenuItem Header="Linear"      Click="InterpMode_Click" Tag="Linear"/>
-                        <MenuItem Header="Catmull-Rom" Click="InterpMode_Click" Tag="CatmullRom"/>
-                        <MenuItem Header="Lagrange"    Click="InterpMode_Click" Tag="Lagrange"/>
-                    </MenuItem>
+                <Button Style="{StaticResource IconButton}" Click="Undo_Click" ToolTip="Undo (Ctrl + Z)">
+                    <Path Data="{StaticResource IconUndo}" Style="{StaticResource Icon}"/>
+                </Button>
+                <Button Style="{StaticResource IconButton}" Click="Redo_Click" ToolTip="Redo (Ctrl + Y)">
+                    <Path Data="{StaticResource IconRedo}" Style="{StaticResource Icon}"/>
+                </Button>
+                <Rectangle Style="{StaticResource ToolbarSeparator}"/>
 
-                    <MenuItem Header="Actions">
-                        <MenuItem Header="Undo (Ctrl + Z)" Click="Undo_Click"/>
-                        <MenuItem Header="Redo (Ctrl + Y)" Click="Redo_Click"/>
-                    </MenuItem>
-                </Menu>
-            </DockPanel>
+                <Button Style="{StaticResource IconButton}" Click="Overlay_Click">
+                    <Path x:Name="OverlayIcon" Data="{StaticResource IconShow}" Style="{StaticResource Icon}"/>
+                </Button>
+                <Rectangle Style="{StaticResource ToolbarSeparator}"/>
+
+                <Button Style="{StaticResource IconButton}" Click="SaveDB_Click" ToolTip="Save to database (Ctrl + Shift + S)">
+                    <Path Data="{StaticResource IconSave}" Style="{StaticResource Icon}"/>
+                </Button>
+                <Border x:Name="SaveWarning" Style="{StaticResource IconHolder}" Visibility="Collapsed">
+                    <Path Data="{StaticResource IconWarning}" Style="{StaticResource Icon}" Fill="{StaticResource WarningBrush}"/>
+                </Border>
+            </StackPanel>
         </Border>
 
         <local:DrawingCanvas x:Name="drawingCanvas"
-                             Grid.Row="1"
+                             Grid.Row="2"
                              Background="DimGray"
+                             ClipToBounds="True"
                              Visibility="Visible"/>
-
-        <local:ScalePanel x:Name="scalePanel"
-                          Grid.Row="1"
-                          HorizontalAlignment="Right"
-                          VerticalAlignment="Top"
-                          Margin="12"
-                          Panel.ZIndex="1"
-                          Visibility="Collapsed"/>
     </Grid>
 </Window>

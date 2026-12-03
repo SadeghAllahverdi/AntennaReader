@@ -30,7 +30,11 @@ namespace AntennaReader
         #region Attributes
         // NEW: Memory to track which algorithm the user ran last so the live-tuning knows what to recalculate
         private Func<DrawingCanvas, bool, Dictionary<int, double>>? _lastUsedAlgorithm = null;
-        private string? _currentImagePath = null;
+        private TracingMethod _tracingMethod = TracingMethod.DetectedGrid;
+        private GridCalibration? _appliedGrid = null; // the detected grid as Apply read it; null -> no detected scale applied
+        private bool _isOverlayHidden = false;        // the user hid the diagram lines with the eye button or the menu
+        private bool _isSpaceHeld = false;            // the lines are hidden while Space is held
+        private enum TracingMethod { DetectedGrid, ShortestPath, Fourier } // Ctrl+H: the curve tracer, or one of the old methods
         #endregion
 
         #region Command Bindings
@@ -40,14 +44,10 @@ namespace AntennaReader
         public static RoutedUICommand SaveDBCommand = new RoutedUICommand();
         public static RoutedUICommand OpenDBCommand = new RoutedUICommand();
 
-        public static RoutedUICommand LockDiagramCommand = new RoutedUICommand();
+        public static RoutedUICommand ApplyOrEditCommand = new RoutedUICommand();
 
-        public static RoutedUICommand AutoExtractCurveSPCommand = new RoutedUICommand();
-        public static RoutedUICommand AutoExtractCurveSPDebugCommand = new RoutedUICommand();
-        public static RoutedUICommand AutoExtractCurveFourierCommand = new RoutedUICommand();
-        public static RoutedUICommand AutoExtractCurveFourierDebugCommand = new RoutedUICommand();
-
-        public static RoutedUICommand LabelForMLCommand = new RoutedUICommand();
+        public static RoutedUICommand TraceCurveCommand = new RoutedUICommand();
+        public static RoutedUICommand TraceCurveDebugCommand = new RoutedUICommand();
 
         public static RoutedUICommand ToggleScaleModeCommand = new RoutedUICommand();
         public static RoutedUICommand DeleteDiagramCommand = new RoutedUICommand();
@@ -71,14 +71,10 @@ namespace AntennaReader
             CommandBindings.Add(new CommandBinding(SaveDBCommand, SaveDB_Click));
             CommandBindings.Add(new CommandBinding(OpenDBCommand, OpenDB_Click));
 
-            CommandBindings.Add(new CommandBinding(LockDiagramCommand, LockDiagram_Click));
+            CommandBindings.Add(new CommandBinding(ApplyOrEditCommand, ApplyOrEdit_Click));
 
-            CommandBindings.Add(new CommandBinding(AutoExtractCurveSPCommand, AutoExtractCurveSP_Click));
-            CommandBindings.Add(new CommandBinding(AutoExtractCurveSPDebugCommand, AutoExtractCurveSPDebug_Click));
-            CommandBindings.Add(new CommandBinding(AutoExtractCurveFourierCommand, AutoExtractCurveFourier_Click));
-            CommandBindings.Add(new CommandBinding(AutoExtractCurveFourierDebugCommand, AutoExtractCurveFourierDebug_Click));
-
-            CommandBindings.Add(new CommandBinding(LabelForMLCommand, LabelForML_Click));
+            CommandBindings.Add(new CommandBinding(TraceCurveCommand, TraceCurve_Click));
+            CommandBindings.Add(new CommandBinding(TraceCurveDebugCommand, TraceCurveDebug_Click));
 
             CommandBindings.Add(new CommandBinding(ToggleScaleModeCommand, ToggleScaleMode_Click));
             CommandBindings.Add(new CommandBinding(DeleteDiagramCommand, DeleteDiagram_Click));
@@ -90,9 +86,13 @@ namespace AntennaReader
             CommandBindings.Add(new CommandBinding(OpenSettingsCommand, OpenSettings_Click));
             CommandBindings.Add(new CommandBinding(OpenPreferencesCommand, OpenPreferences_Click));
 
-            scalePanel.Applied += ScalePanel_Applied;
-            scalePanel.IsVisibleChanged += ScalePanel_IsVisibleChanged;
+            scalePanel.ReadyChanged += ShowLockState;
             drawingCanvas.CurveEdited += DrawingCanvas_CurveEdited;
+            drawingCanvas.CheckChanged += ShowSaveWarning;
+            this.PreviewKeyDown += MainWindow_PreviewKeyDown;
+            this.PreviewKeyUp += MainWindow_PreviewKeyUp;
+            ShowLockState();
+            ShowOverlay();
         }
         #endregion
 
@@ -123,12 +123,10 @@ namespace AntennaReader
                     SetLocked(false);
                     _lastUsedAlgorithm = null;
                     drawingCanvas.SetBackgroundImage(filePath);
-                    _currentImagePath = filePath;
                     RunGridDetection();
                 }
                 catch (Exception ex)
                 {
-                    _currentImagePath = null;
                     MessageBox.Show(
                         messageBoxText: $"Failed to load image: {ex.Message}",
                         caption: "Error",
@@ -140,15 +138,32 @@ namespace AntennaReader
         }
         #endregion
 
+        #region Click -> Detect
+        /// <summary>
+        /// detects the grid of the background image again: the diagram starts anew
+        /// </summary>
+        private void Detect_Click(object sender, RoutedEventArgs e)
+        {
+            if (!drawingCanvas.HasBackgroundImage)
+            {
+                return;
+            }
+            drawingCanvas.DeleteDiagram();
+            SetLocked(false);
+            _lastUsedAlgorithm = null;
+            RunGridDetection();
+        }
+        #endregion
+
         #region Helper Function -> Run Grid Detection
         /// <summary>
-        /// finds the polar grid of the new background image, puts the ellipse on its outermost ring and opens the scale panel.
+        /// finds the polar grid of the background image, puts the ellipse on its outermost ring and shows the ring boxes in the toolbar.
         /// the user can still zoom, move or resize the ellipse while reading the ring numbers.
         /// </summary>
         private async void RunGridDetection()
         {
             BitmapImage detectedImage = drawingCanvas.BackgroundImage!;
-            scalePanel.Visibility = Visibility.Collapsed;
+            scalePanel.Close();
             Mouse.OverrideCursor = Cursors.Wait;
             try
             {
@@ -179,8 +194,9 @@ namespace AntennaReader
                 double radiusY = calibration.RingRadiiY[0];
                 drawingCanvas.SetDiagramBounds(new Point(centreX - radiusX, centreY - radiusY), new Point(centreX + radiusX, centreY + radiusY));
 
-                // the user reads the ring numbers (and picks the curve) in the panel; Apply -> ScalePanel_Applied, Close -> the manual workflow
+                // the user types the ring numbers (and picks the curve) in the toolbar, then Apply
                 scalePanel.Open(calibration, () => GridWithUserEllipse(calibration));
+                ShowLockState();
             }
             catch (Exception ex)
             {
@@ -194,31 +210,6 @@ namespace AntennaReader
             {
                 Mouse.OverrideCursor = null;
             }
-        }
-        #endregion
-
-        #region Helper Function -> Scale Panel Applied
-        /// <summary>
-        /// the user accepted the scale (and the curve) in the scale panel
-        /// </summary>
-        private void ScalePanel_Applied()
-        {
-            GridCalibration? calibration = scalePanel.Calibration;
-            if (calibration != null && scalePanel.Scale != null)
-            {
-                ApplyDetectedScale(calibration, scalePanel.Scale, scalePanel.CurveStrokeIndex);
-            }
-        }
-        #endregion
-
-        #region Helper Function -> Scale Panel Is Visible Changed
-        /// <summary>
-        /// while the scale panel is open the canvas marks the two rings it asks about
-        /// </summary>
-        private void ScalePanel_IsVisibleChanged(object sender, DependencyPropertyChangedEventArgs e)
-        {
-            drawingCanvas.ScaleGrid = scalePanel.IsVisible ? scalePanel.CurrentGrid : null;
-            drawingCanvas.InvalidateVisual();
         }
         #endregion
 
@@ -240,7 +231,7 @@ namespace AntennaReader
         #region Helper Function -> Apply Detected Scale
         /// <summary>
         /// confirmed scale -> ellipse on the 0 dB radius (outside the outermost ring when the 0 dB ring was cut off),
-        /// canvas setting, detected rings labelled with their dB values, grid and curve kept for the tracer (Ctrl+H), diagram locked
+        /// canvas setting, detected rings labelled with their dB values, grid and curve kept for the tracer, diagram locked
         /// </summary>
         private void ApplyDetectedScale(GridCalibration calibration, RadialScale scale, int curveStrokeIndex)
         {
@@ -270,8 +261,9 @@ namespace AntennaReader
             // 3. detected rings labelled in dB -> the user sees at once whether they sit on the printed rings
             drawingCanvas.SetDetectedRings(calibration.RingRadiiY.Select(r => scale.DbFromRadius(r)).ToList());
 
-            // 4. grid and chosen curve for the tracer (Ctrl+H)
+            // 4. grid and chosen curve for the tracer
             drawingCanvas.SetDetectedCurve(calibration, curveStrokeIndex);
+            _appliedGrid = calibration;
             SetLocked(true);
         }
         #endregion
@@ -298,7 +290,7 @@ namespace AntennaReader
                 defaultResult: MessageBoxResult.No);
             if (result == MessageBoxResult.Yes)
             {
-                scalePanel.Visibility = Visibility.Collapsed;
+                scalePanel.Close();
                 drawingCanvas.DeleteBackgroundImage();
             }
         }
@@ -566,67 +558,141 @@ namespace AntennaReader
                 return;
             }
             drawingCanvas.DeleteDiagram();
-            LockStatusText.Foreground = Brushes.Green;
-            LockStatusText.Text = "Unlocked";
+            scalePanel.Close(); // a hand-drawn diagram follows
+            SetLocked(false);
 
             // Clear algorithm memory if diagram is wiped
             _lastUsedAlgorithm = null;
         }
         #endregion
 
-        #region Click -> Lock Diagram
-        private void LockDiagram_Click(object sender, RoutedEventArgs e)
+        #region Click -> Apply Or Edit
+        /// <summary>
+        /// unlocked: locks the diagram, with the typed scale and the chosen curve when a grid was detected, and traces the curve.
+        /// locked: unlocks it, so that the ellipse can be moved again
+        /// </summary>
+        private void ApplyOrEdit_Click(object sender, RoutedEventArgs e)
         {
+            // 1. nothing to apply; locked -> unlock
             if (!drawingCanvas.HasDiagram)
             {
                 return;
             }
-            SetLocked(!drawingCanvas.IsLocked);
+            if (drawingCanvas.IsLocked)
+            {
+                Unlock();
+                return;
+            }
+
+            // 2. lock, with the detected scale if there is one, and trace
+            if (scalePanel.IsOpen)
+            {
+                scalePanel.CheckRingLabels(); // the user may have moved the ellipse after typing
+                if (!scalePanel.IsReady)
+                {
+                    return;
+                }
+                ApplyDetectedScale(scalePanel.Calibration!, scalePanel.Scale!, scalePanel.CurveStrokeIndex);
+            }
+            else
+            {
+                SetLocked(true);
+            }
+            TraceCurve(false);
+        }
+        #endregion
+
+        #region Helper Function -> Unlock
+        /// <summary>
+        /// unlocks the diagram; after a detected scale the ellipse goes back onto the outermost detected ring (Apply may have moved
+        /// it out to the 0 dB radius), so that the next Apply reads the same rings
+        /// </summary>
+        private void Unlock()
+        {
+            if (_appliedGrid != null && drawingCanvas.DiagramCenter is Point centre)
+            {
+                double radiusX = _appliedGrid.RingRadiiX[0];
+                double radiusY = _appliedGrid.RingRadiiY[0];
+                drawingCanvas.SetDiagramBounds(new Point(centre.X - radiusX, centre.Y - radiusY), new Point(centre.X + radiusX, centre.Y + radiusY));
+            }
+            SetLocked(false);
         }
         #endregion
 
         #region Helper Function -> Set Locked
         /// <summary>
-        /// locks or unlocks the diagram and updates the lock button and the status text
+        /// locks or unlocks the diagram and shows it in the toolbar
         /// </summary>
         private void SetLocked(bool locked)
         {
             drawingCanvas.IsLocked = locked;
+            if (!locked)
+            {
+                _appliedGrid = null;
+            }
             drawingCanvas.Focus();
-            LockButton.Header = locked ? "Unlock (Ctrl + L)" : "Lock (Ctrl + L)";
-            LockStatusText.Foreground = locked ? Brushes.DarkRed : Brushes.Green;
-            LockStatusText.Text = locked ? "Locked" : "Unlocked";
+            ShowLockState();
         }
         #endregion
 
-        #region Click -> Auto Extract Curves (SP & Fourier)
-        private void AutoExtractCurveSP_Click(object sender, RoutedEventArgs e)
-        {
-            ExtractCurveSP(false);
-        }
-
-        private void AutoExtractCurveSPDebug_Click(object sender, RoutedEventArgs e)
-        {
-            ExtractCurveSP(true);
-        }
-        private void AutoExtractCurveFourier_Click(object sender, RoutedEventArgs e)
-        {
-            PerformCurveExtraction(DiagramDetectionServiceFA.ExtractCurve, false);
-        }
-
-        private void AutoExtractCurveFourierDebug_Click(object sender, RoutedEventArgs e)
-        {
-            PerformCurveExtraction(DiagramDetectionServiceFA.ExtractCurve, true);
-        }
-        #endregion
-
-        #region Helper Function -> Extract Curve SP
+        #region Helper Function -> Show Lock State
         /// <summary>
-        /// Ctrl+H: on a locked detected grid the curve tracer through the anchors, else the shortest path
+        /// the Apply button and menu item as Apply (unlocked) or Edit (locked); Apply needs the ring numbers and the curve when a grid
+        /// was detected. while unlocked the canvas marks the two rings whose numbers are asked
         /// </summary>
-        private void ExtractCurveSP(bool isDebug)
+        private void ShowLockState()
         {
-            if (drawingCanvas.CurveCalibration() != null && drawingCanvas.IsLocked)
+            bool locked = drawingCanvas.IsLocked;
+            ApplyIcon.Data = (Geometry)FindResource(locked ? "IconEdit" : "IconApply");
+            ApplyButton.ToolTip = locked
+                ? "Edit (Ctrl + L): unlock the diagram to move or resize it"
+                : "Apply (Ctrl + L): lock the diagram and trace the curve";
+            ApplyMenuItem.Header = locked ? "Edit Diagram (Ctrl + L)" : "Apply (Ctrl + L)";
+            ApplyButton.IsEnabled = locked || !scalePanel.IsOpen || scalePanel.IsReady;
+            drawingCanvas.ScaleGrid = (scalePanel.IsOpen && !locked) ? scalePanel.CurrentGrid : null;
+            drawingCanvas.InvalidateVisual();
+        }
+        #endregion
+
+        #region Click -> Trace Curve
+        private void TraceCurve_Click(object sender, RoutedEventArgs e)
+        {
+            TraceCurve(false);
+        }
+
+        private void TraceCurveDebug_Click(object sender, RoutedEventArgs e)
+        {
+            TraceCurve(true);
+        }
+        #endregion
+
+        #region Click -> Tracing Method
+        /// <summary>
+        /// the method Apply and Ctrl+H use: the curve tracer or one of the old methods
+        /// </summary>
+        private void TracingMethod_Click(object sender, RoutedEventArgs e)
+        {
+            MenuItem chosen = (MenuItem)sender;
+            _tracingMethod = Enum.Parse<TracingMethod>((string)chosen.Tag);
+            foreach (MenuItem item in TracingMethodMenu.Items.OfType<MenuItem>())
+            {
+                item.IsChecked = item == chosen;
+            }
+        }
+        #endregion
+
+        #region Helper Function -> Trace Curve
+        /// <summary>
+        /// traces the curve with the chosen method; the curve tracer needs a locked detected grid, without one the shortest path runs
+        /// </summary>
+        private void TraceCurve(bool isDebug)
+        {
+            if (_tracingMethod == TracingMethod.Fourier)
+            {
+                PerformCurveExtraction(DiagramDetectionServiceFA.ExtractCurve, isDebug);
+                return;
+            }
+            if (_tracingMethod == TracingMethod.DetectedGrid && drawingCanvas.CurveCalibration() != null && drawingCanvas.IsLocked)
             {
                 TraceDetectedCurve(drawingCanvas.Anchors, drawingCanvas.RejectedTipsDeg, isDebug);
                 return;
@@ -739,7 +805,7 @@ namespace AntennaReader
             if (!drawingCanvas.HasDiagram || !drawingCanvas.IsLocked)
             {
                 MessageBox.Show(
-                    messageBoxText: "Please draw a bounding rectangle around the diagram and Lock it (Ctrl+L) before extracting.",
+                    messageBoxText: "Please draw a bounding rectangle around the diagram and Apply it (Ctrl+L) before extracting.",
                     caption: "Diagram Not Locked",
                     button: MessageBoxButton.OK,
                     icon: MessageBoxImage.Information);
@@ -793,22 +859,6 @@ namespace AntennaReader
             }
             drawingCanvas.DeleteMeasurements();
             _lastUsedAlgorithm = null; // Clear memory if user trashes the points
-        }
-        #endregion
-
-        #region Click -> Interpolation Mode
-        /// <summary>
-        /// sets the interpolation mode that drawing canvas applies to the measured points
-        /// </summary>
-        /// <param name="sender"></param>
-        /// <param name="e"></param>
-        private void InterpMode_Click(object sender, RoutedEventArgs e)
-        {
-            if (sender is MenuItem item &&
-                Enum.TryParse<InterpolationMode>(item.Tag?.ToString(), out var mode))
-            {
-                drawingCanvas.InterpolationMode = mode;
-            }
         }
         #endregion
 
@@ -949,6 +999,7 @@ namespace AntennaReader
             if (drawingCanvas.UndoStack.Count > 0)
             {
                 drawingCanvas.Undo();
+                ShowLockState();
             }
             else
             {
@@ -963,6 +1014,7 @@ namespace AntennaReader
             if (drawingCanvas.RedoStack.Count > 0)
             {
                 drawingCanvas.Redo();
+                ShowLockState();
             }
             else
             {
@@ -971,83 +1023,66 @@ namespace AntennaReader
         }
         #endregion
 
-        #region Click Label for ML
-        private void LabelForML_Click(object sender, RoutedEventArgs e)
+        #region Click -> Overlay
+        /// <summary>
+        /// hides or shows the diagram lines, so that the plot underneath can be seen
+        /// </summary>
+        private void Overlay_Click(object sender, RoutedEventArgs e)
         {
-            // check if bg image has been loaded or if the path to the current image still exists.
-            if (string.IsNullOrEmpty(_currentImagePath) || !System.IO.File.Exists(_currentImagePath))
-            {
-                MessageBox.Show(
-                    messageBoxText: "No image Loaded",
-                    caption: "Label Failure",
-                    button: MessageBoxButton.OK,
-                    icon: MessageBoxImage.Warning);
-                return;
-            }
-            if (!drawingCanvas.HasBackgroundImage || !drawingCanvas.HasDiagram)
-            {
-                MessageBox.Show(
-                    messageBoxText: "Need a loaded image and a drawn rectangle.",
-                    caption: "Label Failure",
-                    button: MessageBoxButton.OK,
-                    icon: MessageBoxImage.Warning);
-                return;
-            }
+            _isOverlayHidden = !_isOverlayHidden;
+            ShowOverlay();
+        }
+        #endregion
 
-            if (Math.Abs(drawingCanvas.BackgroundRotation) > 0.1)
+        #region Key Down/Up -> Space
+        /// <summary>
+        /// the diagram lines are hidden while Space is held, except while typing
+        /// </summary>
+        private void MainWindow_PreviewKeyDown(object sender, KeyEventArgs e)
+        {
+            if (e.Key == Key.Space && !(Keyboard.FocusedElement is TextBox))
             {
-                MessageBox.Show(
-                    messageBoxText: "Reset background rotation to 0° before labeling.",
-                    caption: "Label Failure",
-                    button: MessageBoxButton.OK,
-                    icon: MessageBoxImage.Warning);
-                return;
+                _isSpaceHeld = true;
+                ShowOverlay();
+                e.Handled = true;
             }
-            // ask user to type a name
-            string defaultName = System.IO.Path.GetFileNameWithoutExtension(_currentImagePath);
-            try
-            {
-                // image pixel coords
-                double imgCenterX = drawingCanvas.DiagramCenter!.Value.X - drawingCanvas.BackgroundDrawX;
-                double imgCenterY = drawingCanvas.DiagramCenter!.Value.Y - drawingCanvas.BackgroundDrawY;
-                int imgWidth = drawingCanvas.BackgroundImage!.PixelWidth;
-                int imgHeight = drawingCanvas.BackgroundImage.PixelHeight;
-                // paths
-                string extension = System.IO.Path.GetExtension(_currentImagePath);
-                string targetLabelPath = System.IO.Path.Combine(AppPaths.MLFolder, defaultName + ".json");
-                // build label
-                var label = new
-                {
-                    image_file = defaultName + extension,
-                    image_width = imgWidth,
-                    image_height = imgHeight,
-                    center_x_rel = imgCenterX / imgWidth,
-                    center_y_rel = imgCenterY / imgHeight,
-                    radius_x_rel = drawingCanvas.DiagramRadiusX / imgWidth,
-                    radius_y_rel = drawingCanvas.DiagramRadiusY / imgHeight
-                };
-                // copy image
-                // write json
-                string json = System.Text.Json.JsonSerializer.Serialize(label,
-                    new System.Text.Json.JsonSerializerOptions { WriteIndented = true });
-                System.IO.File.WriteAllText(targetLabelPath, json);
+        }
 
-                MessageBox.Show(
-                    messageBoxText:$"Dimentions of '{defaultName}' have been saved to ML folder.", 
-                    caption: "Labeled",
-                    button: MessageBoxButton.OK, 
-                    icon: MessageBoxImage.Information);
-            }
-            catch (Exception ex)
+        private void MainWindow_PreviewKeyUp(object sender, KeyEventArgs e)
+        {
+            if (e.Key == Key.Space && _isSpaceHeld)
             {
-                MessageBox.Show(
-                    messageBoxText:$"Label export failed: {ex.Message}", 
-                    caption: "Error",
-                    button: MessageBoxButton.OK, 
-                    icon: MessageBoxImage.Error);
+                _isSpaceHeld = false;
+                ShowOverlay();
+                e.Handled = true;
             }
         }
         #endregion
 
+        #region Helper Function -> Show Overlay
+        /// <summary>
+        /// the canvas, the eye button and the menu item after the overlay was hidden or shown
+        /// </summary>
+        private void ShowOverlay()
+        {
+            drawingCanvas.IsOverlayHidden = _isOverlayHidden || _isSpaceHeld;
+            OverlayIcon.Data = (Geometry)FindResource(_isOverlayHidden ? "IconHide" : "IconShow");
+            ((Button)OverlayIcon.Parent).ToolTip = _isOverlayHidden ? "Show the diagram lines" : "Hide the diagram lines (or hold Space)";
+            OverlayMenuItem.IsChecked = _isOverlayHidden;
+        }
+        #endregion
+
+        #region Helper Function -> Show Save Warning
+        /// <summary>
+        /// a warning sign next to Save while the check of the traced curve has blockers; hovering it tells them
+        /// </summary>
+        private void ShowSaveWarning()
+        {
+            TraceCheck? check = drawingCanvas.Check;
+            bool isDoubtful = check != null && check.Blockers.Count > 0;
+            SaveWarning.Visibility = isDoubtful ? Visibility.Visible : Visibility.Collapsed;
+            SaveWarning.ToolTip = isDoubtful ? "The curve may be wrong:\n\n" + string.Join("\n\n", check!.Blockers) : null;
+        }
+        #endregion
     }
 }
