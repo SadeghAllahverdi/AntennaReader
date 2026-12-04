@@ -1,4 +1,5 @@
 ﻿using AntennaReader.Models;
+using AntennaReader.Services;
 using Microsoft.Win32;
 using System;
 using System.Collections.Generic;
@@ -193,6 +194,10 @@ namespace AntennaReader
         private const double GrabDistance = 8.0;   // the curve or a ring this close to the mouse can be grabbed
         private const double DragDistance = 3.0;   // a shorter drag is a click and changes nothing
         private const double ShowDistance = 60.0;  // rings this close to the mouse are drawn
+        private const double RingRadius = 5.0;     // radius of the drawn anchors and tips
+        // grid labels: dark text on a light see-through pill, readable on any scan
+        private static readonly Brush LabelBrush = new SolidColorBrush(Color.FromRgb(0x24, 0x24, 0x24));
+        private static readonly Brush LabelBackground = new SolidColorBrush(Color.FromArgb(200, 255, 255, 255));
         #endregion
 
         #region Constructor 
@@ -578,6 +583,9 @@ namespace AntennaReader
                 return;
             }
 
+            // all lines and labels below are in screen pixels (_ScreenPen, _ScreenText): the same at every zoom, so they never hide the plot
+            const double SpokeStartFraction = 0.2; // spokes start this far out, the main axes at the centre: there the spokes would cover the curve
+
             // define rectangle based on start and end points
             Rect rect = new Rect(this._startPoint.Value, this._endPoint.Value);
             // calculate center point
@@ -585,37 +593,24 @@ namespace AntennaReader
             // define ellipse based
             EllipseGeometry ellipse = new EllipseGeometry(center, rect.Width / 2, rect.Height / 2);
 
-            dc.DrawRectangle(null, new Pen(Brushes.Red, 2), rect); // draw rectangle
-            dc.DrawGeometry(null, new Pen(Brushes.Blue, 2), ellipse); // draw ellipse
+            dc.DrawRectangle(null, this._ScreenPen(Brushes.Red, 1.0), rect); // draw rectangle
+            dc.DrawGeometry(null, this._ScreenPen(Brushes.Blue, 1.5), ellipse); // draw ellipse
 
-            // draw radial lines and labels
+            // draw radial lines and labels, turned with the detected grid
+            Pen spokePen = this._ScreenPen(new SolidColorBrush(Color.FromArgb(160, 128, 128, 128)), 1.0);
             for (int deg = 0; deg < 360; deg += 10) // every 10 degrees
             {
-                // calculate x and y components
-                double lx = center.X + (rect.Width / 2) * Math.Cos((deg - 90) * Math.PI / 180.0); // x componet of the edge point
-                double ly = center.Y + (rect.Height / 2) * Math.Sin((deg - 90) * Math.PI / 180.0); // y component of the edge point
-                // draw line from center to edge
-                dc.DrawLine(new Pen(Brushes.Gray, 1), center, new Point(lx, ly));
+                double startFraction = (deg % 90 == 0) ? 0.0 : SpokeStartFraction;
+                dc.DrawLine(spokePen, this._DiagramPoint(deg, startFraction), this._DiagramPoint(deg, 1.0));
                 // label
-                FormattedText text = new FormattedText(
-                    $"{deg}°",
-                    CultureInfo.CurrentCulture,
-                    FlowDirection.LeftToRight,
-                    new Typeface("Arial"),
-                    6,
-                    Brushes.White,
-                    VisualTreeHelper.GetDpi(this).PixelsPerDip
-                );
-                double tx = center.X + (rect.Width / 2) * 1.1 * Math.Cos((deg - 90) * Math.PI / 180.0); // x component of label 
-                double ty = center.Y + (rect.Height / 2) * 1.1 * Math.Sin((deg - 90) * Math.PI / 180.0); // y component of label
-                // draw label
-                dc.DrawText(text, new Point(tx - text.Width / 2, ty - text.Height / 2));
+                FormattedText text = this._ScreenText($"{deg}°", 11, LabelBrush);
+                this._DrawLabel(dc, text, this._DiagramPoint(deg, 1.1));
             }
             // while the ring numbers are asked: only those two rings, so the user reads the numbers off the right ones
             if (this.ScaleGrid != null)
             {
                 GridCalibration grid = this.ScaleGrid();
-                Pen askedPen = new Pen(Brushes.Magenta, 1.5);
+                Pen askedPen = this._ScreenPen(Brushes.Magenta, 1.5);
                 for (int i = 0; i < Math.Min(2, grid.RingRadiiY.Count); i++)
                 {
                     dc.DrawEllipse(null, askedPen, center, grid.RingRadiiX[i], grid.RingRadiiY[i]);
@@ -623,7 +618,9 @@ namespace AntennaReader
             }
             // draw contour lines and labels: the detected grid rings if the scale came from them, else from drawing canvas setting
             List<double> contours = (this._detectedRingsDb.Count > 0) ? this._detectedRingsDb : Setting.GetContours();
-            foreach (double cr in (this.ScaleGrid != null) ? new List<double>() : contours)
+            double lastLabelEnd = double.NegativeInfinity; // labels from the centre outwards; one that would overlap the previous is left out
+            IEnumerable<double> shownContours = (this.ScaleGrid != null) ? Enumerable.Empty<double>() : contours.OrderBy(db => this.DistanceFromDb(db));
+            foreach (double cr in shownContours)
             {
                 // calculate rx and ry based on contour value
                 double r = this.DistanceFromDb(cr);
@@ -632,39 +629,35 @@ namespace AntennaReader
                 // define ellipse 
                 EllipseGeometry contourEllipse = new EllipseGeometry(center, rx, ry);
                 // draw contour ellipse
-                dc.DrawGeometry(null, new Pen(Brushes.LightGray, 1), contourEllipse);
+                dc.DrawGeometry(null, this._ScreenPen(Brushes.LightGray, 1.0), contourEllipse);
                 // label
-                FormattedText text = new FormattedText(
-                    $"{cr:0.#}dB",
-                    CultureInfo.CurrentCulture,
-                    FlowDirection.LeftToRight,
-                    new Typeface("Arial"),
-                    3,
-                    Brushes.Red,
-                    VisualTreeHelper.GetDpi(this).PixelsPerDip
-                );
+                FormattedText text = this._ScreenText($"{Math.Round(cr, 1) + 0.0:0.#}dB", 10, Brushes.Red); // + 0.0 turns -0 into 0
 
                 double tx = center.X + rx; // x component of label
                 double ty = center.Y;      // y component of label
                 // draw label
-                dc.DrawText(text, new Point(tx - text.Width / 2, ty - text.Height / 2));
+                if (tx - text.Width / 2 > lastLabelEnd)
+                {
+                    lastLabelEnd = this._DrawLabel(dc, text, new Point(tx, ty)).Right;
+                }
             }
 
             // draw raw measured dots; a traced curve has one at every degree and is drawn as a line only
             Brush fillColor = Brushes.Yellow;
             Brush strokeColor = Brushes.Orange;
-            Pen strokePen = new Pen(strokeColor, 1);
+            Pen strokePen = this._ScreenPen(strokeColor, 1.0);
+            double dotRadius = 3.0 / this._zoomFactor;
 
             if (this.measurements.Count < 360)
             {
                 foreach (KeyValuePair<int, (double, Point)> entry in this.measurements)
                 {
-                    dc.DrawEllipse(fillColor, strokePen, entry.Value.Item2, 1.5, 1.5);
+                    dc.DrawEllipse(fillColor, strokePen, entry.Value.Item2, dotRadius, dotRadius);
                 }
             }
 
             // draw interpolated curve from dense 0-359 dictionary
-            Pen curvePen = new Pen(Brushes.Orange, 1);
+            Pen curvePen = this._ScreenPen(Brushes.Orange, 1.5);
             List<Point> curvePoints = this._CurvePoints();
             for (int i = 0; i < curvePoints.Count; i++)
             {
@@ -680,12 +673,12 @@ namespace AntennaReader
             // draw the rings of the traced curve near the mouse on top: anchors yellow, tips the tracer pinned by itself cyan
             if (this._CanEditCurve)
             {
-                Pen anchorPen = new Pen(Brushes.Yellow, 0.6);
+                Pen anchorPen = this._ScreenPen(Brushes.Yellow, 1.5);
                 this._DrawRings(dc, anchorPen, this.Anchors);
-                this._DrawRings(dc, new Pen(Brushes.Cyan, 0.6), this.AutoTips);
+                this._DrawRings(dc, this._ScreenPen(Brushes.Cyan, 1.5), this.AutoTips);
                 if (this._isDragging)
                 {
-                    dc.DrawEllipse(null, anchorPen, this._mousePoint, 2.0, 2.0);
+                    dc.DrawEllipse(null, anchorPen, this._mousePoint, RingRadius / this._zoomFactor, RingRadius / this._zoomFactor);
                 }
             }
 
@@ -1223,7 +1216,7 @@ namespace AntennaReader
                 bool isDragged = this._isDragging && this._draggedRing == ring;
                 if (!isDragged && (point - this._mousePoint).Length * this._zoomFactor <= ShowDistance)
                 {
-                    dc.DrawEllipse(null, pen, point, 2.0, 2.0);
+                    dc.DrawEllipse(null, pen, point, RingRadius / this._zoomFactor, RingRadius / this._zoomFactor);
                 }
             }
         }
@@ -1237,7 +1230,7 @@ namespace AntennaReader
         {
             const double ArcFraction = 1.04; // of the diagram radius
 
-            Pen arcPen = new Pen(Brushes.OrangeRed, 4.0 / this._zoomFactor);
+            Pen arcPen = this._ScreenPen(Brushes.OrangeRed, 4.0);
             string? message = null;
             foreach ((int fromDeg, int toDeg, string sectorMessage) in check.Sectors)
             {
@@ -1259,16 +1252,7 @@ namespace AntennaReader
             {
                 return;
             }
-            // text the same size on the screen at every zoom
-            FormattedText text = new FormattedText(
-                message,
-                CultureInfo.CurrentCulture,
-                FlowDirection.LeftToRight,
-                new Typeface("Arial"),
-                13 / this._zoomFactor,
-                Brushes.Black,
-                VisualTreeHelper.GetDpi(this).PixelsPerDip
-            );
+            FormattedText text = this._ScreenText(message, 13, Brushes.Black);
             text.MaxTextWidth = 320 / this._zoomFactor;
             double margin = 4 / this._zoomFactor;
             // on the side of the mouse towards the diagram's center, so that it stays in the window
@@ -1283,16 +1267,59 @@ namespace AntennaReader
 
         #region Helper Function (Diagram Point)
         /// <summary>
-        /// canvas position at an azimuth and a fraction of the diagram radius, turned with the scan on a traced curve, so it lies on the ink
+        /// canvas position at an azimuth and a fraction of the diagram radius, turned with the detected grid, so it lies on the scan's spokes
         /// </summary>
         private Point _DiagramPoint(double azimuthDeg, double fraction)
         {
             Point center = this.DiagramCenter!.Value;
-            double rotationDeg = this.CurvePreparation?.Calibration.RotationDeg ?? 0.0;
+            double rotationDeg = this.DetectedGrid?.RotationDeg ?? 0.0;
             double rad = (azimuthDeg + rotationDeg - 90) * Math.PI / 180.0;
             double px = center.X + this.DiagramRadiusX * fraction * Math.Cos(rad);
             double py = center.Y + this.DiagramRadiusY * fraction * Math.Sin(rad);
             return new Point(px, py);
+        }
+        #endregion
+
+        #region Helper Function (Screen Pen)
+        /// <summary>
+        /// a pen whose width is in screen pixels: the drawing is scaled by the zoom, the pen by its inverse
+        /// </summary>
+        private Pen _ScreenPen(Brush brush, double screenWidth)
+        {
+            return new Pen(brush, screenWidth / this._zoomFactor);
+        }
+        #endregion
+
+        #region Helper Function (Draw Label)
+        /// <summary>
+        /// draws text centred on a point, on a light see-through pill, so it reads on white paper and on dark grid lines alike.
+        /// returns the pill's bounds
+        /// </summary>
+        private Rect _DrawLabel(DrawingContext dc, FormattedText text, Point center)
+        {
+            double padding = 2 / this._zoomFactor;
+            Rect pill = new Rect(center.X - text.Width / 2 - padding, center.Y - text.Height / 2, text.Width + 2 * padding, text.Height);
+            dc.DrawRoundedRectangle(LabelBackground, null, pill, padding * 2, padding * 2);
+            dc.DrawText(text, new Point(center.X - text.Width / 2, center.Y - text.Height / 2));
+            return pill;
+        }
+        #endregion
+
+        #region Helper Function (Screen Text)
+        /// <summary>
+        /// text whose size is in screen pixels, like _ScreenPen
+        /// </summary>
+        private FormattedText _ScreenText(string text, double screenSize, Brush brush)
+        {
+            return new FormattedText(
+                text,
+                CultureInfo.CurrentCulture,
+                FlowDirection.LeftToRight,
+                new Typeface("Arial"),
+                screenSize / this._zoomFactor,
+                brush,
+                VisualTreeHelper.GetDpi(this).PixelsPerDip
+            );
         }
         #endregion
 
@@ -1533,40 +1560,13 @@ namespace AntennaReader
             // 1. calculate db value based on distance
             double dbValue = DbFromDistance(distance);
 
-            // 2. find closest angle to the recorded position
-            double lowestDiviation = double.PositiveInfinity;
-            int closestAngle = 0;
-            // check distance is not zero
-            if (distance != 0)
-            {
-                for (int a = 0; a < 360; a += 5)
-                {
-                    int angle = a; // current angle
-                    double angleRad = (angle - 90) * Math.PI / 180.0; // current angle in radian
-                    double dotProduct = x * Math.Cos(angleRad) + y * Math.Sin(angleRad); // dot product
-                    // check if dot product is negative
-                    if (dotProduct < 0)
-                    {
-                        angle = (angle + 180) % 360; // reverse angle
-                        dotProduct = -dotProduct;
-                    }
-
-                    double deviation = 1 - Math.Abs(dotProduct / distance); // calculate deviation
-                    if (deviation < lowestDiviation) // is it the lowest deviation so far?
-                    {
-                        lowestDiviation = deviation; // update lowest deviation
-                        closestAngle = angle; // update closest angle
-                    }
-                }
-            }
+            // 2. compass angle of the position (0 = up, clockwise) about the detected grid, to the closest 5 degrees
+            const int AngleStep = 5;
+            double azimuthDeg = Math.Atan2(x, -y) * 180.0 / Math.PI - (this.DetectedGrid?.RotationDeg ?? 0.0);
+            int closestAngle = NumericHelpers.Mod((int)Math.Round(azimuthDeg / AngleStep) * AngleStep, 360);
 
             // 3. calculate the descrete position based on closest angle and db value
-            double rad = (closestAngle - 90) * Math.PI / 180.0;
-            double linear = DistanceFromDb(dbValue);
-            double px = center.X + (rect.Width / 2) * linear * Math.Cos(rad);
-            double py = center.Y + (rect.Height / 2) * linear * Math.Sin(rad);
-
-            Point descPoint = new Point(px, py);
+            Point descPoint = this._DiagramPoint(closestAngle, DistanceFromDb(dbValue));
 
             return (closestAngle, dbValue, descPoint);
         }
@@ -1580,11 +1580,6 @@ namespace AntennaReader
             {
                 return;
             }
-            // define rectangle using start and end points
-            Rect rect = new Rect(this._startPoint.Value, this._endPoint.Value);
-            // calculate center
-            Point center = new Point(rect.X + rect.Width / 2, rect.Y + rect.Height / 2);
-
             // define a new dictionary to store measurements
             Dictionary<int, (double, Point)> updatedMeasurements = new Dictionary<int, (double, Point)>();
             foreach (KeyValuePair<int, (double, Point)> entry in this.measurements)
@@ -1593,11 +1588,7 @@ namespace AntennaReader
                 int angle = entry.Key;
                 double dbValue = entry.Value.Item1;
                 // recalculate positions based on new diagram dimentions
-                double rad = (angle - 90) * Math.PI / 180.0;
-                double linear = DistanceFromDb(dbValue);
-                double px = center.X + (rect.Width / 2) * linear * Math.Cos(rad);
-                double py = center.Y + (rect.Height / 2) * linear * Math.Sin(rad);
-                Point point = new Point(px, py);
+                Point point = this._DiagramPoint(angle, DistanceFromDb(dbValue));
 
                 updatedMeasurements[angle] = (dbValue, point);
             }
