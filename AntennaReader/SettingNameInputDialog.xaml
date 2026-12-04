@@ -1,22 +1,28 @@
 ﻿<Window x:Class="AntennaReader.SettingNameInputDialog"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="Setting Name" Height="140" Width="340"
-        WindowStartupLocation="CenterOwner" ResizeMode="NoResize">
+        Style="{StaticResource AppWindow}"
+        Title="Setting Name" SizeToContent="Height" Width="360" ShowInTaskbar="False"
+        WindowStartupLocation="CenterOwner" ResizeMode="NoResize"
+        FocusManager.FocusedElement="{Binding ElementName=NameBox}">
 
-    <Grid Margin="16">
+    <Grid>
         <Grid.RowDefinitions>
-            <RowDefinition Height="Auto"/>
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="Auto"/>
         </Grid.RowDefinitions>
 
-        <TextBlock Grid.Row="0" Text="Preference name:" Style="{StaticResource FormLabel}"/>
-        <TextBox Grid.Row="1" x:Name="NameBox" Style="{StaticResource StandardInput}"/>
-
-        <StackPanel Grid.Row="2" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,8,0,0">
-            <Button Content="Cancel" Style="{StaticResource StandardBtn}" Click="Cancel_Click"/>
-            <Button Content="OK" Style="{StaticResource StandardBtn}" Click="Save_Click" IsDefault="True"/>
+        <StackPanel Grid.Row="0" Margin="24,20,24,16">
+            <TextBlock Text="Preference name" Style="{StaticResource FormLabel}" Margin="0,0,0,6"/>
+            <TextBox x:Name="NameBox" TextChanged="NameBox_TextChanged"/>
         </StackPanel>
+
+        <Border Grid.Row="1" Style="{StaticResource ButtonBar}">
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                <Button Content="Cancel" IsCancel="True" Click="Cancel_Click"/>
+                <Button x:Name="OkButton" Content="OK" IsDefault="True" IsEnabled="False" Style="{StaticResource AccentBtn}" Click="Save_Click"
+                        ToolTip="Needs a name"/>
+            </StackPanel>
+        </Border>
     </Grid>
 </Window>

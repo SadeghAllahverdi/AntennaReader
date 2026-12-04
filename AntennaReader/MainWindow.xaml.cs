@@ -127,12 +127,7 @@ namespace AntennaReader
                 }
                 catch (Exception ex)
                 {
-                    MessageBox.Show(
-                        messageBoxText: $"Failed to load image: {ex.Message}",
-                        caption: "Error",
-                        button: MessageBoxButton.OK,
-                        icon: MessageBoxImage.Error
-                        );
+                    AppDialog.Tell(this, AppDialog.Kind.Error, "Open Failed", $"Failed to load image: {ex.Message}");
                 }
             }
         }
@@ -180,11 +175,7 @@ namespace AntennaReader
                 }
                 if (!calibration.Found)
                 {
-                    MessageBox.Show(
-                        messageBoxText: "No polar grid found. Draw the ellipse by hand as before.",
-                        caption: "Grid Detection",
-                        button: MessageBoxButton.OK,
-                        icon: MessageBoxImage.Information);
+                    Note.Show("No polar grid found. Draw the ellipse round the diagram by hand.", isWarning: true);
                     return;
                 }
                 // ellipse on the outer ring: image pixels + where the canvas draws the image (set by its render during the detection)
@@ -200,11 +191,7 @@ namespace AntennaReader
             }
             catch (Exception ex)
             {
-                MessageBox.Show(
-                    messageBoxText: $"Grid detection failed: {ex.Message}\nDraw the ellipse by hand as before.",
-                    caption: "Grid Detection Error",
-                    button: MessageBoxButton.OK,
-                    icon: MessageBoxImage.Error);
+                AppDialog.Tell(this, AppDialog.Kind.Error, "Grid Detection Failed", $"Grid detection failed: {ex.Message}\nDraw the ellipse by hand as before.");
             }
             finally
             {
@@ -282,13 +269,13 @@ namespace AntennaReader
                 return;
             }
             // otherwise
-            MessageBoxResult result = MessageBox.Show(
-                messageBoxText: "Are you sure you want to remove the background image from the canvas? This action cannot be undone.",
-                caption: "Confirm Deletion",
-                button: MessageBoxButton.YesNo,
-                icon: MessageBoxImage.Question,
-                defaultResult: MessageBoxResult.No);
-            if (result == MessageBoxResult.Yes)
+            bool confirmed = AppDialog.Ask(
+                owner: this,
+                caption: "Remove Image",
+                message: "Remove the background image from the canvas? This cannot be undone.",
+                confirmText: "Remove",
+                isDanger: true);
+            if (confirmed)
             {
                 scalePanel.Close();
                 drawingCanvas.DeleteBackgroundImage();
@@ -309,7 +296,7 @@ namespace AntennaReader
             }
             catch (Exception ex)
             {
-                MessageBox.Show($"Could not open image folder: {ex.Message}", "Error", MessageBoxButton.OK, MessageBoxImage.Error);
+                AppDialog.Tell(this, AppDialog.Kind.Error, "Folder Not Opened", $"Could not open image folder: {ex.Message}");
             }
         }
         #endregion
@@ -327,7 +314,7 @@ namespace AntennaReader
             }
             catch (Exception ex)
             {
-                MessageBox.Show($"Could not open debug folder: {ex.Message}", "Error", MessageBoxButton.OK, MessageBoxImage.Error);
+                AppDialog.Tell(this, AppDialog.Kind.Error, "Folder Not Opened", $"Could not open debug folder: {ex.Message}");
             }
         }
         #endregion
@@ -345,7 +332,7 @@ namespace AntennaReader
             }
             catch (Exception ex)
             {
-                MessageBox.Show($"Could not open export folder: {ex.Message}", "Error", MessageBoxButton.OK, MessageBoxImage.Error);
+                AppDialog.Tell(this, AppDialog.Kind.Error, "Folder Not Opened", $"Could not open export folder: {ex.Message}");
             }
         }
         #endregion
@@ -375,27 +362,23 @@ namespace AntennaReader
             // check if user has meaured at least 2 points
             if (drawingCanvas.measurements.Count < 2)
             {
-                MessageBox.Show(
-                    messageBoxText: "Please measure at least 2 points before saving.",
-                    caption: "Incomplete Measurement",
-                    button: MessageBoxButton.OK,
-                    icon: MessageBoxImage.Exclamation);
+                Note.Show("Measure at least 2 points before saving.", isWarning: true);
                 return;
             }
 
             // ask if the traced curve is probably wrong
             if (drawingCanvas.Check != null && drawingCanvas.Check.Blockers.Count > 0)
             {
-                MessageBoxResult answer = MessageBox.Show(
-                    messageBoxText: "The curve may be wrong:\n\n" + string.Join("\n\n", drawingCanvas.Check.Blockers) + "\n\nSave it anyway?",
+                bool saveAnyway = AppDialog.Ask(
+                    owner: this,
                     caption: "Doubtful Curve",
-                    button: MessageBoxButton.YesNo,
-                    icon: MessageBoxImage.Warning,
-                    defaultResult: MessageBoxResult.No);
-                if (answer != MessageBoxResult.Yes) return;
+                    message: "The curve may be wrong:\n\n" + string.Join("\n\n", drawingCanvas.Check.Blockers) + "\n\nSave it anyway?",
+                    confirmText: "Save Anyway");
+                if (!saveAnyway) return;
             }
 
             SaveDialog dlg = new SaveDialog();
+            dlg.Owner = this;
             bool? result = dlg.ShowDialog();
             if (result != true) return;
 
@@ -454,8 +437,7 @@ namespace AntennaReader
 
                         db.SaveChanges();
 
-                        MessageBox.Show($"Antenna {antennaName} was overwritten in the database.",
-                            "Success", MessageBoxButton.OK, MessageBoxImage.Information);
+                        Note.Show($"Antenna {antennaName} was overwritten in the database.");
                         return;
                     }
                     // create new diagram if it doesn't exist
@@ -490,13 +472,11 @@ namespace AntennaReader
                     db.SaveChanges();
                 }
 
-                MessageBox.Show($"Antenna {antennaName} has been saved to the database.",
-                    "Success", MessageBoxButton.OK, MessageBoxImage.Information);
+                Note.Show($"Antenna {antennaName} has been saved to the database.");
             }
             catch (Exception ex)
             {
-                MessageBox.Show($"Error saving to database: {ex.Message}",
-                    "Error", MessageBoxButton.OK, MessageBoxImage.Error);
+                AppDialog.Tell(this, AppDialog.Kind.Error, "Saving Failed", $"Error saving to database: {ex.Message}");
             }
         }
         #endregion
@@ -516,11 +496,7 @@ namespace AntennaReader
                 // something has gon terribly wrong if this shows up :(
                 if (diagram == null)
                 {
-                    MessageBox.Show(
-                        messageBoxText: "Something went wrong. the chosen diagram is not found in database!",
-                        caption: "Error",
-                        button: MessageBoxButton.OK,
-                        icon: MessageBoxImage.Error);
+                    AppDialog.Tell(this, AppDialog.Kind.Error, "Import Failed", "Something went wrong. the chosen diagram is not found in database!");
                     return;
                 }
 
@@ -532,11 +508,7 @@ namespace AntennaReader
                 // and its even worse with this one!
                 if (!drawingCanvas.SetMeasurements(measurements))
                 {
-                    MessageBox.Show(
-                        messageBoxText: "Error importing measurements from database.",
-                        caption: "Error",
-                        button: MessageBoxButton.OK,
-                        icon: MessageBoxImage.Error);
+                    AppDialog.Tell(this, AppDialog.Kind.Error, "Import Failed", "Error importing measurements from database.");
                     return;
                 }
 
@@ -760,20 +732,12 @@ namespace AntennaReader
                 _lastUsedAlgorithm = null; // live tuning would replace the traced curve with the old algorithm's
                 if (isDebug)
                 {
-                    MessageBox.Show(
-                        messageBoxText: "Debug images successfully dumped to your debug folder!",
-                        caption: "Debug Mode",
-                        button: MessageBoxButton.OK,
-                        icon: MessageBoxImage.Information);
+                    Note.Show("Debug pictures saved to the debug folder.");
                 }
             }
             catch (Exception ex)
             {
-                MessageBox.Show(
-                    messageBoxText: $"Error tracing curve: {ex.Message}",
-                    caption: "Trace Error",
-                    button: MessageBoxButton.OK,
-                    icon: MessageBoxImage.Error);
+                AppDialog.Tell(this, AppDialog.Kind.Error, "Trace Failed", $"Error tracing curve: {ex.Message}");
             }
             finally
             {
@@ -793,22 +757,14 @@ namespace AntennaReader
             // check if diagram has bg image
             if (!drawingCanvas.HasBackgroundImage)
             {
-                MessageBox.Show(
-                    messageBoxText: "Please load a background image first.",
-                    caption: "Missing Image",
-                    button: MessageBoxButton.OK,
-                    icon: MessageBoxImage.Warning);
+                Note.Show("Open an image first.", isWarning: true);
                 return;
             }
 
             // check if diagram is drawn and is locked
             if (!drawingCanvas.HasDiagram || !drawingCanvas.IsLocked)
             {
-                MessageBox.Show(
-                    messageBoxText: "Please draw a bounding rectangle around the diagram and Apply it (Ctrl+L) before extracting.",
-                    caption: "Diagram Not Locked",
-                    button: MessageBoxButton.OK,
-                    icon: MessageBoxImage.Information);
+                Note.Show("Draw the ellipse round the diagram and Apply it (Ctrl + L) first.", isWarning: true);
                 return;
             }
 
@@ -826,26 +782,17 @@ namespace AntennaReader
 
                     if (isDebug)
                     {
-                        MessageBox.Show("Debug images successfully dumped to your debug folder!",
-                                        "Debug Mode", MessageBoxButton.OK, MessageBoxImage.Information);
+                        Note.Show("Debug pictures saved to the debug folder.");
                     }
                 }
                 else
                 {
-                    MessageBox.Show(
-                        messageBoxText: "Could not extract a valid curve. Try adjusting the bounding box.",
-                        caption: "Extraction Failed",
-                        button: MessageBoxButton.OK,
-                        icon: MessageBoxImage.Warning);
+                    Note.Show("Could not extract a valid curve. Try adjusting the ellipse.", isWarning: true);
                 }
             }
             catch (Exception ex)
             {
-                MessageBox.Show(
-                    messageBoxText: $"Error extracting curve: {ex.Message}",
-                    caption: "Extraction Error",
-                    button: MessageBoxButton.OK,
-                    icon: MessageBoxImage.Error);
+                AppDialog.Tell(this, AppDialog.Kind.Error, "Extraction Failed", $"Error extracting curve: {ex.Message}");
             }
         }
         #endregion
@@ -979,11 +926,7 @@ namespace AntennaReader
 
                 if (preference == null)
                 {
-                    MessageBox.Show(
-                        messageBoxText: "Something went wrong. The chosen preference was not found in the database!",
-                        caption: "Error",
-                        button: MessageBoxButton.OK,
-                        icon: MessageBoxImage.Error);
+                    AppDialog.Tell(this, AppDialog.Kind.Error, "Preference Not Found", "Something went wrong. The chosen preference was not found in the database!");
                     return;
                 }
 
@@ -1001,10 +944,6 @@ namespace AntennaReader
                 drawingCanvas.Undo();
                 ShowLockState();
             }
-            else
-            {
-                MessageBox.Show("Nothing to undo!", "Empty Undo Stack", MessageBoxButton.OK, MessageBoxImage.Warning);
-            }
         }
         #endregion
 
@@ -1015,10 +954,6 @@ namespace AntennaReader
             {
                 drawingCanvas.Redo();
                 ShowLockState();
-            }
-            else
-            {
-                MessageBox.Show("Nothing to Redo!", "Empty Redo Stack", MessageBoxButton.OK, MessageBoxImage.Warning);
             }
         }
         #endregion

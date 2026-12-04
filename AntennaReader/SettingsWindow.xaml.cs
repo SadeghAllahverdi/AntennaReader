@@ -311,11 +311,11 @@ namespace AntennaReader
                     toSave.Id = 0; // EF assigns a new id
                     db.SaveDrawingCanvasSetting(preferenceName, toSave);
                 }
-                MessageBox.Show($"Preference '{preferenceName}' saved.", "Success", MessageBoxButton.OK, MessageBoxImage.Information);
+                Note.Show($"Preference '{preferenceName}' saved.");
             }
             catch (Exception ex)
             {
-                MessageBox.Show($"Failed to save preference: {ex.Message}", "Error", MessageBoxButton.OK, MessageBoxImage.Error);
+                AppDialog.Tell(this, AppDialog.Kind.Error, "Saving Failed", $"Failed to save preference: {ex.Message}");
             }
         }
         #endregion

@@ -52,6 +52,16 @@ namespace AntennaReader
         }
         #endregion
 
+        #region Text Changed -> Antenna Name
+        /// <summary>
+        /// Save works only with an antenna name
+        /// </summary>
+        private void AntennaNameBox_TextChanged(object sender, TextChangedEventArgs e)
+        {
+            SaveButton.IsEnabled = !string.IsNullOrWhiteSpace(AntennaNameBox.Text);
+        }
+        #endregion
+
         #region Function Click Save
         /// <summary>
         /// handles save click
@@ -61,12 +71,8 @@ namespace AntennaReader
         private void Save_Click(object sender, RoutedEventArgs e)
         {
             string name = AntennaNameBox.Text.Trim();
-            // return if antenna name is empty
-            if (string.IsNullOrWhiteSpace(name))
-            {
-                MessageBox.Show("Antenna name cannot be empty.", "Error", MessageBoxButton.OK, MessageBoxImage.Warning);
-                return;
-            }
+            // return if antenna name is empty (the button is off then)
+            if (string.IsNullOrWhiteSpace(name)) return;
             this.antennaName = name;
             this.owner = OwnerBox.Text.Trim();
             this.state = StateBox.Text.Trim();

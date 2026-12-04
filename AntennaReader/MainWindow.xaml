@@ -5,6 +5,7 @@
         xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
         xmlns:local="clr-namespace:AntennaReader"
         mc:Ignorable="d"
+        Style="{StaticResource AppWindow}"
         Title="PlotLeser"
         Height="900" Width="1400" MinHeight="600" MinWidth="1100"
         WindowStartupLocation="CenterScreen">
@@ -40,7 +41,7 @@
         </Grid.RowDefinitions>
 
         <!-- menu: the rare commands -->
-        <DockPanel Grid.Row="0" LastChildFill="True" Background="White">
+        <DockPanel Grid.Row="0" LastChildFill="True" Background="{StaticResource SurfaceBrush}">
             <TextBlock x:Name="AntennaNameText"
                        DockPanel.Dock="Right"
                        Margin="12,0,12,0"
@@ -93,7 +94,7 @@
         </DockPanel>
 
         <!-- toolbar: the steps of a diagram from left to right -->
-        <Border Grid.Row="1" Background="#F3F3F3" BorderBrush="#E0E0E0" BorderThickness="0,1">
+        <Border Grid.Row="1" Background="{StaticResource ChromeBrush}" BorderBrush="{StaticResource StrokeBrush}" BorderThickness="0,1">
             <StackPanel Orientation="Horizontal" Margin="4,2">
                 <Button Style="{StaticResource IconButton}" Click="OpenImage_Click" ToolTip="Open image (Ctrl + O)">
                     <Path Data="{StaticResource IconOpen}" Style="{StaticResource Icon}"/>
@@ -136,5 +137,7 @@
                              Background="DimGray"
                              ClipToBounds="True"
                              Visibility="Visible"/>
+
+        <local:StatusNote x:Name="Note" Grid.Row="2"/>
     </Grid>
 </Window>

@@ -32,6 +32,31 @@ namespace AntennaReader
         {
             InitializeComponent();
             LoadDiagrams();
+            UpdateButtons();
+        }
+        #endregion
+
+        #region Selection Changed -> Diagram List
+        private void DiagramList_SelectionChanged(object sender, SelectionChangedEventArgs e)
+        {
+            UpdateButtons();
+        }
+        #endregion
+
+        #region Helper Function (Update Buttons)
+        /// <summary>
+        /// a button works only with what it needs selected: import and edit exactly one diagram, the others at least one
+        /// </summary>
+        private void UpdateButtons()
+        {
+            int count = DiagramList.SelectedItems.Count;
+            DeleteButton.IsEnabled = count > 0;
+            ClearButton.IsEnabled = count > 0;
+            ExportCsvButton.IsEnabled = count > 0;
+            ExportPatButton.IsEnabled = count > 0;
+            ImportButton.IsEnabled = count == 1;
+            ImportMenuItem.IsEnabled = count == 1;
+            EditMenuItem.IsEnabled = count == 1;
         }
         #endregion
 
@@ -214,7 +239,7 @@ namespace AntennaReader
         private static string SkippedText(List<string> skipped)
         {
             if (skipped.Count == 0) return string.Empty;
-            return $"\n\nNot exported ({skipped.Count}), not all 360 angles have a value: {string.Join(", ", skipped)}";
+            return $"\nNot exported ({skipped.Count}), not all 360 angles have a value: {string.Join(", ", skipped)}";
         }
         #endregion
 
@@ -235,25 +260,17 @@ namespace AntennaReader
         private void Delete_Click(object sender, RoutedEventArgs e)
         {
             List<AntennaDiagram> selectedDiagrams = GetSelectedDiagrams(); // get selected diagrams
-            // check if list is empty
-            if (!selectedDiagrams.Any())
-            {
-                MessageBox.Show(
-                    messageBoxText:"Please select at least one diagram to delete", 
-                    caption:"No Selection", 
-                    button:MessageBoxButton.OK, 
-                    icon:MessageBoxImage.Exclamation);
-                return;
-            }
+            // check if list is empty (the button is off then)
+            if (!selectedDiagrams.Any()) return;
 
             // warn user -> confirm deletion
-            MessageBoxResult confirm = MessageBox.Show(
-                messageBoxText:$"Deleting {selectedDiagrams.Count} antenna diagrams from SQLite database? \nThis can not be undone!", 
-                caption:"Confirm Deletion", 
-                button:MessageBoxButton.YesNo, 
-                icon:MessageBoxImage.Warning,
-                defaultResult: MessageBoxResult.No);
-            if (confirm != MessageBoxResult.Yes) return;
+            bool confirmed = AppDialog.Ask(
+                owner: this,
+                caption: "Delete Diagrams",
+                message: $"Delete {selectedDiagrams.Count} antenna diagram(s) from the database? This cannot be undone.",
+                confirmText: "Delete",
+                isDanger: true);
+            if (!confirmed) return;
 
             try
             {
@@ -270,20 +287,11 @@ namespace AntennaReader
                     db.SaveChanges();
                 }
                 LoadDiagrams(); // refresh diagram list
-                MessageBox.Show(
-                    messageBoxText:$"Deleted {selectedDiagrams.Count} diagram(s) from database.", 
-                    caption:"Success", 
-                    button:MessageBoxButton.OK, 
-                    icon:MessageBoxImage.Information);
+                Note.Show($"Deleted {selectedDiagrams.Count} diagram(s) from the database.");
             }
             catch (Exception ex)
             {
-                MessageBox.Show(
-                    messageBoxText:$"Failed to delete diagram(s): {ex.Message}", 
-                    caption:"Error", 
-                    button:MessageBoxButton.OK, 
-                    icon:MessageBoxImage.Error);
-                return;
+                AppDialog.Tell(this, AppDialog.Kind.Error, "Delete Failed", $"Failed to delete diagram(s): {ex.Message}");
             }
         }
         #endregion
@@ -291,18 +299,8 @@ namespace AntennaReader
         #region Click -> Edit Antenna Metadata
         private void Edit_Click(object sender, RoutedEventArgs e)
         {
-            if (DiagramList.SelectedItems.Count != 1)
-            {
-                MessageBox.Show(
-                    messageBoxText: "Please select exactly one antenna diagram to edit its metadata.",
-                    caption: "Multiple Selection",
-                    button: MessageBoxButton.OK,
-                    icon: MessageBoxImage.Warning);
-                return;
-            }
-
-            AntennaDiagram? selectedDiagram = DiagramList.SelectedItem as AntennaDiagram;
-            if (selectedDiagram == null) return;
+            // exactly one diagram (the menu item is off otherwise)
+            if (DiagramList.SelectedItems.Count != 1 || DiagramList.SelectedItem is not AntennaDiagram selectedDiagram) return;
 
             SaveDialog dlg = new SaveDialog(
                 selectedDiagram.AntennaName,
@@ -324,11 +322,7 @@ namespace AntennaReader
 
                     if (nameConflict)
                     {
-                        MessageBox.Show(
-                            messageBoxText:$"Another antenna with the name '{dlg.antennaName}' already exists. Choose a different name.",
-                            caption:"Name Conflict",
-                            button:MessageBoxButton.OK,
-                            icon:MessageBoxImage.Warning);
+                        AppDialog.Tell(this, AppDialog.Kind.Warning, "Name Conflict", $"Another antenna with the name '{dlg.antennaName}' already exists. Choose a different name.");
                         return;
                     }
 
@@ -345,19 +339,11 @@ namespace AntennaReader
                 }
 
                 LoadDiagrams();
-                MessageBox.Show(
-                    messageBoxText:$"Antenna '{dlg.antennaName}' updated.",
-                    caption:"Success", 
-                    button:MessageBoxButton.OK, 
-                    icon:MessageBoxImage.Information);
+                Note.Show($"Antenna '{dlg.antennaName}' updated.");
             }
             catch (Exception ex)
             {
-                MessageBox.Show(
-                    messageBoxText:$"Failed to update diagram: {ex.Message}",
-                    caption: "Error",
-                    button: MessageBoxButton.OK,
-                    icon: MessageBoxImage.Error);   
+                AppDialog.Tell(this, AppDialog.Kind.Error, "Update Failed", $"Failed to update diagram: {ex.Message}");
             }
         }
         #endregion
@@ -380,15 +366,7 @@ namespace AntennaReader
         private void ExportCSV_Click(object sender, RoutedEventArgs e)
         {
             List<AntennaDiagram> selectedDiagrams = GetSelectedDiagrams();
-            if (!selectedDiagrams.Any())
-            {
-                MessageBox.Show(
-                    messageBoxText:"Please select at least one diagram to export", 
-                    caption:"No selection", 
-                    button:MessageBoxButton.OK, 
-                    icon:MessageBoxImage.Exclamation);
-                return;
-            }
+            if (!selectedDiagrams.Any()) return; // the button is off then
 
             // pull export precision from the main window
             int csvPrecision = 3;
@@ -434,20 +412,12 @@ namespace AntennaReader
                     }
                 }
 
-                MessageBox.Show(
-                    messageBoxText:$"Exported {exported} diagram(s) to CSV \n{AppPaths.ExportFolder}" + SkippedText(skipped),
-                    caption:"Success",
-                    button:MessageBoxButton.OK,
-                    icon:MessageBoxImage.Information);
+                Note.Show($"Exported {exported} diagram(s) to CSV." + SkippedText(skipped), isWarning: skipped.Count > 0);
                 OpenExportFolder();
             }
             catch (Exception ex)
             {
-                MessageBox.Show(
-                    messageBoxText: $"Failed to export diagram(s) to CSV: {ex.Message}", 
-                    caption:"Error", 
-                    button:MessageBoxButton.OK, 
-                    icon:MessageBoxImage.Error);
+                AppDialog.Tell(this, AppDialog.Kind.Error, "Export Failed", $"Failed to export diagram(s) to CSV: {ex.Message}");
             }
         }
         #endregion
@@ -459,15 +429,7 @@ namespace AntennaReader
         private void ExportPAT_Click(object sender, RoutedEventArgs e)
         {
             List<AntennaDiagram> selectedDiagrams = GetSelectedDiagrams();
-            if (!selectedDiagrams.Any())
-            {
-                MessageBox.Show(
-                    messageBoxText:"Please select at least one diagram to export.", 
-                    caption:"No selection", 
-                    button:MessageBoxButton.OK, 
-                    icon:MessageBoxImage.Exclamation);
-                return;
-            }
+            if (!selectedDiagrams.Any()) return; // the button is off then
 
             // pull export precision from the main window
             int patPrecision = 3;
@@ -499,20 +461,12 @@ namespace AntennaReader
                     }
                 }
 
-                MessageBox.Show(
-                    messageBoxText:$"Exported {exported} PAT file(s) to \n{AppPaths.ExportFolder}" + SkippedText(skipped),
-                    caption:"Success",
-                    button:MessageBoxButton.OK,
-                    icon:MessageBoxImage.Information);
+                Note.Show($"Exported {exported} PAT file(s)." + SkippedText(skipped), isWarning: skipped.Count > 0);
                 OpenExportFolder();
             }
             catch (Exception ex)
             {
-                MessageBox.Show(
-                    messageBoxText:$"Failed to export PAT files: {ex.Message}", 
-                    caption:"Error", 
-                    button:MessageBoxButton.OK, 
-                    icon:MessageBoxImage.Error);
+                AppDialog.Tell(this, AppDialog.Kind.Error, "Export Failed", $"Failed to export PAT files: {ex.Message}");
             }
         }
         #endregion
@@ -523,28 +477,8 @@ namespace AntennaReader
         ///</summary>
         private void Import_Click(object sender, RoutedEventArgs e)
         {
-            // check that only one is selected
-            if (DiagramList.SelectedItems.Count != 1)
-            {
-                MessageBox.Show(
-                    messageBoxText:"Please select exactly one antenna diagram to import.", 
-                    caption:"Multiple Selection", 
-                    button:MessageBoxButton.OK, 
-                    icon:MessageBoxImage.Warning);
-                return;
-            }
-
-            AntennaDiagram? selectedDiagram = DiagramList.SelectedItem as AntennaDiagram;
-
-            if (selectedDiagram == null)
-            {
-                MessageBox.Show(
-                    messageBoxText:"Please select a diagram to import.", 
-                    caption:"No Selection", 
-                    button:MessageBoxButton.OK, 
-                    icon:MessageBoxImage.Information);
-                return;
-            }
+            // exactly one diagram (the button is off otherwise)
+            if (DiagramList.SelectedItems.Count != 1 || DiagramList.SelectedItem is not AntennaDiagram selectedDiagram) return;
 
             if (this.Owner is MainWindow main)
             {

@@ -24,7 +24,16 @@ namespace AntennaReader
         public SettingNameInputDialog()
         {
             InitializeComponent();
-            NameBox.Focus();
+        }
+        #endregion
+
+        #region Text Changed -> Name
+        /// <summary>
+        /// OK works only with a name
+        /// </summary>
+        private void NameBox_TextChanged(object sender, TextChangedEventArgs e)
+        {
+            OkButton.IsEnabled = !string.IsNullOrWhiteSpace(NameBox.Text);
         }
         #endregion
 
@@ -36,15 +45,7 @@ namespace AntennaReader
         /// <param name="e"></param>
         private void Save_Click(object sender, RoutedEventArgs e)
         {
-            if (string.IsNullOrWhiteSpace(NameBox.Text))
-            {
-                MessageBox.Show(
-                    messageBoxText:"Name cannot be empty.", 
-                    caption:"Error", 
-                    button:MessageBoxButton.OK, 
-                    icon:MessageBoxImage.Warning);
-                return;
-            }
+            if (string.IsNullOrWhiteSpace(NameBox.Text)) return; // the button is off then
             EnteredName = NameBox.Text.Trim();
             this.DialogResult = true;
         }

@@ -26,11 +26,11 @@ namespace AntennaReader
             }
             catch (Exception ex)
             {
-                MessageBox.Show(
-                    messageBoxText:$"Failed to initialize database: {ex.Message}\n\nDatabase location: {AppPaths.DBPath}",
-                    caption:"Database Error",
-                    button:MessageBoxButton.OK,
-                    icon:MessageBoxImage.Error);
+                // no window is open yet: closing the dialog would otherwise end the app before the main window opens
+                ShutdownMode shutdownMode = this.ShutdownMode;
+                this.ShutdownMode = ShutdownMode.OnExplicitShutdown;
+                AppDialog.Tell(null, AppDialog.Kind.Error, "Database Error", $"Failed to initialize database: {ex.Message}\n\nDatabase location: {AppPaths.DBPath}");
+                this.ShutdownMode = shutdownMode;
             }
         }
     }
