@@ -10,6 +10,7 @@ namespace AntennaReader
     {
         #region Attributes
         public enum Kind { Info, Warning, Error }
+        private bool _isSecondChosen = false; // Choose: the second answer was clicked
         #endregion
 
         #region Constructor
@@ -57,6 +58,34 @@ namespace AntennaReader
             dialog.CancelButton.IsDefault = true;
             dialog.Loaded += (sender, e) => dialog.CancelButton.Focus();
             return dialog.ShowDialog() == true;
+        }
+        #endregion
+
+        #region Helper Function (Choose)
+        /// <summary>
+        /// a warning with two answers and Cancel: 0 -> the first (blue, Enter), 1 -> the second, -1 -> Cancel (Escape)
+        /// </summary>
+        public static int Choose(Window? owner, string caption, string message, string firstText, string secondText)
+        {
+            AppDialog dialog = new AppDialog(owner, Kind.Warning, caption, message);
+            dialog.ConfirmButton.Content = firstText;
+            dialog.ConfirmButton.IsDefault = true;
+            dialog.SecondButton.Content = secondText;
+            dialog.SecondButton.Visibility = Visibility.Visible;
+            dialog.CancelButton.Visibility = Visibility.Visible;
+            if (dialog.ShowDialog() != true)
+            {
+                return -1;
+            }
+            return dialog._isSecondChosen ? 1 : 0;
+        }
+        #endregion
+
+        #region Click -> Second
+        private void Second_Click(object sender, RoutedEventArgs e)
+        {
+            this._isSecondChosen = true;
+            this.DialogResult = true;
         }
         #endregion
 

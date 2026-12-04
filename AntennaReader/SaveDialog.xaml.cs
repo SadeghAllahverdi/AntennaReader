@@ -11,6 +11,7 @@ using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Shapes;
+using AntennaReader.Services;
 
 namespace AntennaReader
 {
@@ -52,12 +53,33 @@ namespace AntennaReader
         }
         #endregion
 
+        #region Constructor3
+        /// <summary>
+        /// saving pictures of the tray: their names come from the toolbar, so only owner, state and city are asked, pre-filled
+        /// with the last ones (pictures of one batch usually share them)
+        /// </summary>
+        public SaveDialog(int count, string owner, string state, string city)
+        {
+            InitializeComponent();
+            NameLabel.Visibility = Visibility.Collapsed;
+            NamePanel.Visibility = Visibility.Collapsed;
+            OwnerBox.Text = owner;
+            StateBox.Text = state;
+            CityBox.Text = city;
+            this.Title = (count == 1) ? "Save Antenna" : $"Save {count} Antennas";
+            SaveButton.IsEnabled = true;
+            SaveButton.ToolTip = null;
+            this.Loaded += (sender, e) => OwnerBox.Focus();
+        }
+        #endregion
+
         #region Text Changed -> Antenna Name
         /// <summary>
         /// Save works only with an antenna name
         /// </summary>
         private void AntennaNameBox_TextChanged(object sender, TextChangedEventArgs e)
         {
+            AntennaNameService.CleanBox(AntennaNameBox); // only characters that are safe in the database and in file names
             SaveButton.IsEnabled = !string.IsNullOrWhiteSpace(AntennaNameBox.Text);
         }
         #endregion
@@ -71,8 +93,8 @@ namespace AntennaReader
         private void Save_Click(object sender, RoutedEventArgs e)
         {
             string name = AntennaNameBox.Text.Trim();
-            // return if antenna name is empty (the button is off then)
-            if (string.IsNullOrWhiteSpace(name)) return;
+            // return if antenna name is asked and empty (the button is off then)
+            if (NamePanel.Visibility == Visibility.Visible && string.IsNullOrWhiteSpace(name)) return;
             this.antennaName = name;
             this.owner = OwnerBox.Text.Trim();
             this.state = StateBox.Text.Trim();

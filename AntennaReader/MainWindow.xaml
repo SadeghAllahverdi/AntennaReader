@@ -8,11 +8,12 @@
         Style="{StaticResource AppWindow}"
         Title="PlotLeser"
         Height="900" Width="1400" MinHeight="600" MinWidth="1100"
-        WindowStartupLocation="CenterScreen">
+        WindowStartupLocation="CenterScreen"
+        AllowDrop="True" Drop="MainWindow_Drop" Closing="MainWindow_Closing">
 
     <Window.InputBindings>
         <KeyBinding Key="O" Modifiers="Ctrl" Command="{x:Static local:MainWindow.OpenImageCommand}"/>
-        <KeyBinding Key="D" Modifiers="Ctrl" Command="{x:Static local:MainWindow.DeleteBackgroundImageFromCanvasCommand}"/>
+        <KeyBinding Key="D" Modifiers="Ctrl" Command="{x:Static local:MainWindow.RemovePictureCommand}"/>
 
         <KeyBinding Key="O" Modifiers="Ctrl+Shift" Command="{x:Static local:MainWindow.OpenDBCommand}"/>
         <KeyBinding Key="S" Modifiers="Ctrl+Shift" Command="{x:Static local:MainWindow.SaveDBCommand}"/>
@@ -38,6 +39,7 @@
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
         </Grid.RowDefinitions>
 
         <!-- menu: the rare commands -->
@@ -51,11 +53,12 @@
 
             <Menu DockPanel.Dock="Left" Background="Transparent">
                 <MenuItem Header="File">
-                    <MenuItem Header="Open Image (Ctrl + O)" Click="OpenImage_Click"/>
-                    <MenuItem Header="Delete Image (Ctrl + D)" Click="DeleteBackgroundImageFromCanvas_Click"/>
+                    <MenuItem Header="Open Pictures (Ctrl + O)" Click="OpenImage_Click"/>
+                    <MenuItem Header="Remove Picture From Tray (Ctrl + D)" Click="RemovePicture_Click"/>
                     <Separator/>
                     <MenuItem Header="Open Database Browser (Ctrl + Shift + O)" Click="OpenDB_Click"/>
                     <MenuItem Header="Save to Database (Ctrl + Shift + S)" Click="SaveDB_Click"/>
+                    <MenuItem Header="Save All Pictures of the Tray" Click="SaveAll_Click"/>
                     <Separator/>
                     <MenuItem Header="Open Image Folder" Click="OpenImageFolder_Click"/>
                     <MenuItem Header="Open Debug Folder" Click="OpenDebugFolder_Click"/>
@@ -96,7 +99,7 @@
         <!-- toolbar: the steps of a diagram from left to right -->
         <Border Grid.Row="1" Background="{StaticResource ChromeBrush}" BorderBrush="{StaticResource StrokeBrush}" BorderThickness="0,1">
             <StackPanel Orientation="Horizontal" Margin="4,2">
-                <Button Style="{StaticResource IconButton}" Click="OpenImage_Click" ToolTip="Open image (Ctrl + O)">
+                <Button Style="{StaticResource IconButton}" Click="OpenImage_Click" ToolTip="Open pictures (Ctrl + O)">
                     <Path Data="{StaticResource IconOpen}" Style="{StaticResource Icon}"/>
                 </Button>
                 <Button Style="{StaticResource IconButton}" Click="Detect_Click" ToolTip="Detect the grid again">
@@ -123,6 +126,8 @@
                 </Button>
                 <Rectangle Style="{StaticResource ToolbarSeparator}"/>
 
+                <TextBox x:Name="NameBox" Width="220" Height="28" Margin="2,0,4,0" Tag="Antenna name" TextChanged="NameBox_TextChanged"
+                         ToolTip="Antenna name, for example antennaID_stationName (letters, digits, _ and -)"/>
                 <Button Style="{StaticResource IconButton}" Click="SaveDB_Click" ToolTip="Save to database (Ctrl + Shift + S)">
                     <Path Data="{StaticResource IconSave}" Style="{StaticResource Icon}"/>
                 </Button>
@@ -132,12 +137,11 @@
             </StackPanel>
         </Border>
 
-        <local:DrawingCanvas x:Name="drawingCanvas"
-                             Grid.Row="2"
-                             Background="DimGray"
-                             ClipToBounds="True"
-                             Visibility="Visible"/>
+        <!-- one canvas per picture, all in this cell: the picture on show is visible, the others hidden -->
+        <Grid x:Name="CanvasHost" Grid.Row="2"/>
 
         <local:StatusNote x:Name="Note" Grid.Row="2"/>
+
+        <local:PictureTray x:Name="Tray" Grid.Row="3" Visibility="Collapsed"/>
     </Grid>
 </Window>

@@ -23,6 +23,9 @@ namespace AntennaReader
         public int CurveStrokeIndex { get; private set; } = GridCalibration.DarkCurve; // the curve to trace: index into the calibration's ColourStrokes or DarkCurve
         public bool IsOpen => this.CurrentGrid != null;           // a detected grid waits for its scale
         public bool IsReady => this.Scale != null && (CurveDots.Children.Count == 0 || CurveDots.Children.OfType<RadioButton>().Any(dot => dot.IsChecked == true));
+        public string OuterText => OuterBox.Text;                // the typed numbers, kept with the picture when another is shown
+        public string NextText => NextBox.Text;
+        public int? ChosenCurve => CurveDots.Children.OfType<RadioButton>().FirstOrDefault(dot => dot.IsChecked == true)?.Tag as int?; // null -> no dot picked
         public event Action? ReadyChanged;                       // the scale or the chosen curve changed
         private List<string> _outerRingWarnings = new List<string>(); // the detection's doubts about the outer ring, shown with the check
         #endregion
@@ -36,11 +39,12 @@ namespace AntennaReader
 
         #region Helper Function (Open)
         /// <summary>
-        /// shows the panel for a new grid: what the ring spacing suggests, the outer-ring warnings, empty boxes (a pre-filled guess gets
+        /// shows the panel for a grid: what the ring spacing suggests, the outer-ring warnings, empty boxes (a pre-filled guess gets
         /// confirmed without looking at the plot) and the curves; a curve is pre-selected only when it is clear.
-        /// currentGrid gives the grid with the user's current ellipse, so a corrected ellipse counts in every check
+        /// currentGrid gives the grid with the user's current ellipse, so a corrected ellipse counts in every check.
+        /// a picture shown again brings back what was typed and picked for it
         /// </summary>
-        public void Open(GridCalibration calibration, Func<GridCalibration> currentGrid)
+        public void Open(GridCalibration calibration, Func<GridCalibration> currentGrid, string outerText = "", string nextText = "", int? chosenCurve = null)
         {
             const double CurveMinCoverage = 0.3;  // offered: a coloured stroke on at least this share of the circle (annotations in the samples: at most 20 %)
             const double CurveSureCoverage = 0.5; // pre-selected: the only one offered, on at least half the circle (a scan's paper tint reached 43 %)
@@ -71,15 +75,20 @@ namespace AntennaReader
                     AddCurveDot(i, colour, $"{stroke.Name} line ({100 * stroke.AngularCoverage:0} % of the circle)");
                 }
                 AddCurveDot(GridCalibration.DarkCurve, Colors.Black, "black or grey line");
-                if (curves.Count == 1 && calibration.ColourStrokes[curves[0]].AngularCoverage >= CurveSureCoverage)
+                RadioButton? picked = CurveDots.Children.OfType<RadioButton>().FirstOrDefault(dot => (int)dot.Tag == chosenCurve);
+                if (picked != null)
+                {
+                    picked.IsChecked = true;
+                }
+                else if (curves.Count == 1 && calibration.ColourStrokes[curves[0]].AngularCoverage >= CurveSureCoverage)
                 {
                     ((RadioButton)CurveDots.Children[0]).IsChecked = true;
                 }
             }
 
-            // 4. empty boxes last: clearing them runs the check
-            OuterBox.Text = string.Empty;
-            NextBox.Text = string.Empty;
+            // 4. the boxes last: setting them runs the check
+            OuterBox.Text = outerText;
+            NextBox.Text = nextText;
             CheckRingLabels();
             this.Visibility = Visibility.Visible;
             OuterBox.Focus();

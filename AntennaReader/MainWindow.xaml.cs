@@ -31,7 +31,12 @@ namespace AntennaReader
         // NEW: Memory to track which algorithm the user ran last so the live-tuning knows what to recalculate
         private Func<DrawingCanvas, bool, Dictionary<int, double>>? _lastUsedAlgorithm = null;
         private TracingMethod _tracingMethod = TracingMethod.DetectedGrid;
-        private GridCalibration? _appliedGrid = null; // the detected grid as Apply read it; null -> no detected scale applied
+        private TrayPicture _picture;                 // the picture on show: one of the tray, or a blank one before any image is opened
+        internal DrawingCanvas drawingCanvas => this._picture.Canvas; // the canvas of the picture on show
+        private Task _detectionQueue = Task.CompletedTask; // grid detections of opened pictures, one after the other
+        private string _lastOwner = string.Empty;     // owner, state and city of the last save, offered again in the next
+        private string _lastState = string.Empty;
+        private string _lastCity = string.Empty;
         private bool _isOverlayHidden = false;        // the user hid the diagram lines with the eye button or the menu
         private bool _isSpaceHeld = false;            // the lines are hidden while Space is held
         private enum TracingMethod { DetectedGrid, ShortestPath, Fourier } // Ctrl+H: the curve tracer, or one of the old methods
@@ -39,7 +44,7 @@ namespace AntennaReader
 
         #region Command Bindings
         public static RoutedUICommand OpenImageCommand = new RoutedUICommand();
-        public static RoutedUICommand DeleteBackgroundImageFromCanvasCommand = new RoutedUICommand();
+        public static RoutedUICommand RemovePictureCommand = new RoutedUICommand();
 
         public static RoutedUICommand SaveDBCommand = new RoutedUICommand();
         public static RoutedUICommand OpenDBCommand = new RoutedUICommand();
@@ -66,7 +71,7 @@ namespace AntennaReader
             InitializeComponent();
 
             CommandBindings.Add(new CommandBinding(OpenImageCommand, OpenImage_Click));
-            CommandBindings.Add(new CommandBinding(DeleteBackgroundImageFromCanvasCommand, DeleteBackgroundImageFromCanvas_Click));
+            CommandBindings.Add(new CommandBinding(RemovePictureCommand, RemovePicture_Click));
 
             CommandBindings.Add(new CommandBinding(SaveDBCommand, SaveDB_Click));
             CommandBindings.Add(new CommandBinding(OpenDBCommand, OpenDB_Click));
@@ -87,12 +92,14 @@ namespace AntennaReader
             CommandBindings.Add(new CommandBinding(OpenPreferencesCommand, OpenPreferences_Click));
 
             scalePanel.ReadyChanged += ShowLockState;
-            drawingCanvas.CurveEdited += DrawingCanvas_CurveEdited;
-            drawingCanvas.CheckChanged += ShowSaveWarning;
+            Tray.PictureChosen += ShowPicture;
+            Tray.RemoveRequested += RemovePicture;
+            Tray.AddRequested += () => OpenImage_Click(this, new RoutedEventArgs());
+            Tray.SaveAllRequested += () => SavePictures(Tray.Pictures.ToList());
             this.PreviewKeyDown += MainWindow_PreviewKeyDown;
             this.PreviewKeyUp += MainWindow_PreviewKeyUp;
-            ShowLockState();
-            ShowOverlay();
+            this._picture = NewPicture(string.Empty, new DrawingCanvasSetting());
+            ShowPicture(this._picture);
         }
         #endregion
 
@@ -109,27 +116,257 @@ namespace AntennaReader
             {
                 Filter = "Image Files (*.png;*.jpg;*.jpeg)|*.png;*.jpg;*.jpeg",
                 InitialDirectory = AppPaths.ImageFolder,
-                Title = "Select an Image to Load as Background of the canvas"
+                Title = "Select pictures of antenna diagrams",
+                Multiselect = true
             };
-
             if (openFileDialog.ShowDialog() == true)
             {
-                string filePath = openFileDialog.FileName;
+                OpenPictures(openFileDialog.FileNames);
+            }
+        }
+        #endregion
+
+        #region Drop -> Pictures
+        /// <summary>
+        /// images dropped on the window open like Open does
+        /// </summary>
+        private void MainWindow_Drop(object sender, DragEventArgs e)
+        {
+            string[] extensions = { ".png", ".jpg", ".jpeg" };
+            if (e.Data.GetData(DataFormats.FileDrop) is string[] files)
+            {
+                OpenPictures(files.Where(file => extensions.Contains(System.IO.Path.GetExtension(file).ToLowerInvariant())));
+            }
+        }
+        #endregion
+
+        #region Helper Function -> Open Pictures
+        /// <summary>
+        /// every image becomes a picture of the tray with its own canvas; the first one is shown, the grids are detected one after
+        /// the other while the user works
+        /// </summary>
+        private void OpenPictures(IEnumerable<string> filePaths)
+        {
+            // 1. no more than the tray holds: each picture keeps its full image and, once traced, its cost map in memory
+            const int MaxPictures = 20;
+            List<string> notes = new List<string>();
+            List<string> toOpen = filePaths.ToList();
+            int room = MaxPictures - Tray.Pictures.Count;
+            if (toOpen.Count > room)
+            {
+                notes.Add($"The tray holds {MaxPictures} pictures, {toOpen.Count - room} not opened. Save and remove some first.");
+                toOpen = toOpen.Take(room).ToList();
+            }
+
+            // 2. the pictures; an image that cannot be read is named in the note
+            List<TrayPicture> opened = new List<TrayPicture>();
+            List<string> failed = new List<string>();
+            foreach (string filePath in toOpen)
+            {
                 try
                 {
-                    // a new image starts a new diagram: nothing of the previous image (ellipse, points, rotation, position, lock) carries over
-                    drawingCanvas.DeleteBackgroundImage();
-                    drawingCanvas.DeleteDiagram();
-                    SetLocked(false);
-                    _lastUsedAlgorithm = null;
-                    drawingCanvas.SetBackgroundImage(filePath);
-                    RunGridDetection();
+                    TrayPicture picture = NewPicture(filePath, drawingCanvas.Setting.Clone());
+                    Tray.Pictures.Add(picture);
+                    opened.Add(picture);
                 }
-                catch (Exception ex)
+                catch (Exception)
                 {
-                    AppDialog.Tell(this, AppDialog.Kind.Error, "Open Failed", $"Failed to load image: {ex.Message}");
+                    failed.Add(System.IO.Path.GetFileName(filePath));
                 }
             }
+            if (failed.Count > 0)
+            {
+                notes.Add($"Could not open: {string.Join(", ", failed)}");
+            }
+            if (notes.Count > 0)
+            {
+                Note.Show(string.Join("\n", notes), isWarning: true);
+            }
+            if (opened.Count == 0)
+            {
+                return;
+            }
+
+            // 3. all detected in turn, the first one on show
+            foreach (TrayPicture picture in opened)
+            {
+                QueueDetection(picture);
+            }
+            Tray.Visibility = Visibility.Visible;
+            ShowPicture(opened[0]);
+        }
+        #endregion
+
+        #region Helper Function -> New Picture
+        /// <summary>
+        /// a picture with its own canvas, hidden until shown; an empty file path gives the blank picture
+        /// </summary>
+        private TrayPicture NewPicture(string filePath, DrawingCanvasSetting setting)
+        {
+            DrawingCanvas canvas = new DrawingCanvas { Background = Brushes.DimGray, ClipToBounds = true, Visibility = Visibility.Hidden };
+            canvas.ApplySetting(setting);
+            TrayPicture picture = new TrayPicture(canvas, filePath);
+            if (filePath.Length > 0)
+            {
+                canvas.SetBackgroundImage(filePath);
+            }
+            canvas.CurveEdited += DrawingCanvas_CurveEdited;
+            canvas.CheckChanged += () => PictureChanged(picture);
+            CanvasHost.Children.Add(canvas);
+            return picture;
+        }
+        #endregion
+
+        #region Helper Function -> Show Picture
+        /// <summary>
+        /// puts a picture on show: its canvas visible, its ring numbers in the toolbar, its name in the name box. what was typed for
+        /// the picture before stays with it; the blank picture is dropped once a picture of the tray is shown
+        /// </summary>
+        private void ShowPicture(TrayPicture picture)
+        {
+            if (picture == this._picture && picture.Canvas.Visibility == Visibility.Visible)
+            {
+                return;
+            }
+            // 1. the picture on show keeps what was typed for it
+            TrayPicture previous = this._picture;
+            if (scalePanel.IsOpen)
+            {
+                previous.OuterRing = scalePanel.OuterText;
+                previous.NextRing = scalePanel.NextText;
+                previous.CurveStrokeIndex = scalePanel.ChosenCurve;
+            }
+            previous.Canvas.Visibility = Visibility.Hidden;
+            if (previous != picture && !Tray.Pictures.Contains(previous))
+            {
+                CanvasHost.Children.Remove(previous.Canvas);
+            }
+
+            // 2. the new one
+            this._picture = picture;
+            picture.Canvas.Visibility = Visibility.Visible;
+            _lastUsedAlgorithm = null;
+            NameBox.Text = picture.Name;
+            if (picture.DetectedGrid != null)
+            {
+                OpenScalePanel(picture);
+            }
+            else
+            {
+                scalePanel.Close();
+            }
+            Tray.Select(Tray.Pictures.Contains(picture) ? picture : null);
+            ShowLockState();
+            ShowOverlay();
+            ShowSaveWarning();
+            picture.Canvas.Focus();
+            if (picture.Canvas.HasBackgroundImage && !picture.IsDetecting && picture.DetectedGrid == null && !picture.Canvas.HasDiagram)
+            {
+                Note.Show("No polar grid found. Draw the ellipse round the diagram by hand.", isWarning: true);
+            }
+        }
+        #endregion
+
+        #region Helper Function -> Open Scale Panel
+        /// <summary>
+        /// the ring boxes for the picture's detected grid, with what was typed and picked for it
+        /// </summary>
+        private void OpenScalePanel(TrayPicture picture)
+        {
+            scalePanel.Open(picture.DetectedGrid!, () => GridWithUserEllipse(picture), picture.OuterRing, picture.NextRing, picture.CurveStrokeIndex);
+        }
+        #endregion
+
+        #region Helper Function -> Close Scale Panel
+        /// <summary>
+        /// no detected grid for the picture on show any more: a hand-drawn diagram follows, or the grid is detected again
+        /// </summary>
+        private void CloseScalePanel()
+        {
+            this._picture.DetectedGrid = null;
+            scalePanel.Close();
+        }
+        #endregion
+
+        #region Helper Function -> Picture Changed
+        /// <summary>
+        /// a new trace, an undo or other values: the picture needs saving again, its sign and the save warning follow
+        /// </summary>
+        private void PictureChanged(TrayPicture picture)
+        {
+            picture.IsSaved = false;
+            picture.RefreshStatus();
+            if (picture == this._picture)
+            {
+                ShowSaveWarning();
+            }
+        }
+        #endregion
+
+        #region Text Changed -> Name Box
+        /// <summary>
+        /// the typed antenna name belongs to the picture on show; only characters safe in the database and in file names are kept
+        /// </summary>
+        private void NameBox_TextChanged(object sender, TextChangedEventArgs e)
+        {
+            if (AntennaNameService.HasDropped(NameBox.Text))
+            {
+                Note.Show("Names keep only letters, digits, _ and -.", isWarning: true);
+            }
+            if (AntennaNameService.CleanBox(NameBox))
+            {
+                return; // the cleaned text comes back here
+            }
+            if (NameBox.Text != this._picture.Name)
+            {
+                this._picture.Name = NameBox.Text;
+                this._picture.IsSaved = false; // saved under the old name
+                this._picture.RefreshStatus();
+            }
+        }
+        #endregion
+
+        #region Click -> Remove Picture
+        private void RemovePicture_Click(object sender, RoutedEventArgs e)
+        {
+            if (Tray.Pictures.Contains(this._picture))
+            {
+                RemovePicture(this._picture);
+            }
+        }
+        #endregion
+
+        #region Helper Function -> Remove Picture
+        /// <summary>
+        /// takes a picture out of the tray (a traced one that is not saved is asked about); the next one is shown, the blank
+        /// picture after the last
+        /// </summary>
+        private void RemovePicture(TrayPicture picture)
+        {
+            if (picture.Status == PictureStatus.Traced || picture.Status == PictureStatus.Doubtful)
+            {
+                bool confirmed = AppDialog.Ask(
+                    owner: this,
+                    caption: "Remove Picture",
+                    message: $"{picture.Label} has a traced curve that is not saved. Remove it from the tray anyway?",
+                    confirmText: "Remove",
+                    isDanger: true);
+                if (!confirmed)
+                {
+                    return;
+                }
+            }
+            int index = Tray.Pictures.IndexOf(picture);
+            Tray.Pictures.Remove(picture);
+            if (picture == this._picture)
+            {
+                TrayPicture next = (Tray.Pictures.Count > 0)
+                    ? Tray.Pictures[Math.Min(index, Tray.Pictures.Count - 1)]
+                    : NewPicture(string.Empty, drawingCanvas.Setting.Clone());
+                ShowPicture(next);
+            }
+            CanvasHost.Children.Remove(picture.Canvas);
+            Tray.Visibility = (Tray.Pictures.Count > 0) ? Visibility.Visible : Visibility.Collapsed;
         }
         #endregion
 
@@ -146,56 +383,102 @@ namespace AntennaReader
             drawingCanvas.DeleteDiagram();
             SetLocked(false);
             _lastUsedAlgorithm = null;
-            RunGridDetection();
+            CloseScalePanel();
+            QueueDetection(this._picture);
+        }
+        #endregion
+
+        #region Helper Function -> Queue Detection
+        /// <summary>
+        /// detects the picture's grid after the detections already waiting, so that several pictures do not share the processor
+        /// </summary>
+        private void QueueDetection(TrayPicture picture)
+        {
+            picture.IsDetecting = true;
+            picture.RefreshStatus();
+            this._detectionQueue = DetectAfter(this._detectionQueue, picture);
+        }
+
+        private async Task DetectAfter(Task before, TrayPicture picture)
+        {
+            await before;
+            await RunGridDetection(picture);
         }
         #endregion
 
         #region Helper Function -> Run Grid Detection
         /// <summary>
-        /// finds the polar grid of the background image, puts the ellipse on its outermost ring and shows the ring boxes in the toolbar.
-        /// the user can still zoom, move or resize the ellipse while reading the ring numbers.
+        /// finds the polar grid of the picture's image and puts the ellipse on its outermost ring; on show, the ring boxes open in
+        /// the toolbar. the user can still zoom, move or resize the ellipse while reading the ring numbers.
         /// </summary>
-        private async void RunGridDetection()
+        private async Task RunGridDetection(TrayPicture picture)
         {
-            BitmapImage detectedImage = drawingCanvas.BackgroundImage!;
-            scalePanel.Close();
-            Mouse.OverrideCursor = Cursors.Wait;
+            DrawingCanvas canvas = picture.Canvas;
+            BitmapImage? detectedImage = canvas.BackgroundImage;
+            canvas.Cursor = Cursors.Wait;
             try
             {
-                // a few seconds on a 300 DPI page -> off the UI thread
+                // 1. removed from the tray while it waited -> nothing to do
+                if (detectedImage == null || !Tray.Pictures.Contains(picture))
+                {
+                    return;
+                }
+
+                // 2. a few seconds on a 300 DPI page -> off the UI thread
                 GridCalibration calibration;
-                using (OpenCvSharp.Mat image = ImageProcessingPipeline.ReadBackgroundImage(drawingCanvas))
+                using (OpenCvSharp.Mat image = ImageProcessingPipeline.ReadBackgroundImage(canvas))
                 {
                     calibration = await Task.Run(() => GridDetectionService.DetectGrid(image));
                 }
-                // another image was opened meanwhile -> its own detection places the ellipse
-                if (drawingCanvas.BackgroundImage != detectedImage)
+                if (!Tray.Pictures.Contains(picture) || !calibration.Found)
                 {
                     return;
                 }
-                if (!calibration.Found)
-                {
-                    Note.Show("No polar grid found. Draw the ellipse round the diagram by hand.", isWarning: true);
-                    return;
-                }
-                // ellipse on the outer ring: image pixels + where the canvas draws the image (set by its render during the detection)
-                double centreX = calibration.CentreX + drawingCanvas.BackgroundDrawX;
-                double centreY = calibration.CentreY + drawingCanvas.BackgroundDrawY;
+
+                // 3. ellipse on the outer ring: image pixels + where the canvas draws the image (set by its first render)
+                double centreX = calibration.CentreX + canvas.BackgroundDrawX;
+                double centreY = calibration.CentreY + canvas.BackgroundDrawY;
                 double radiusX = calibration.RingRadiiX[0];
                 double radiusY = calibration.RingRadiiY[0];
-                drawingCanvas.SetDiagramBounds(new Point(centreX - radiusX, centreY - radiusY), new Point(centreX + radiusX, centreY + radiusY));
+                canvas.SetDiagramBounds(new Point(centreX - radiusX, centreY - radiusY), new Point(centreX + radiusX, centreY + radiusY));
 
-                // the user types the ring numbers (and picks the curve) in the toolbar, then Apply
-                scalePanel.Open(calibration, () => GridWithUserEllipse(calibration));
-                ShowLockState();
+                // 4. the user types the ring numbers (and picks the curve) in the toolbar, then Apply
+                picture.DetectedGrid = calibration;
+                picture.OuterRing = string.Empty;
+                picture.NextRing = string.Empty;
+                picture.CurveStrokeIndex = null;
             }
             catch (Exception ex)
             {
-                AppDialog.Tell(this, AppDialog.Kind.Error, "Grid Detection Failed", $"Grid detection failed: {ex.Message}\nDraw the ellipse by hand as before.");
+                AppDialog.Tell(this, AppDialog.Kind.Error, "Grid Detection Failed", $"Grid detection failed on {picture.Label}: {ex.Message}\nDraw the ellipse by hand as before.");
             }
             finally
             {
-                Mouse.OverrideCursor = null;
+                canvas.Cursor = null;
+                picture.IsDetecting = false;
+                picture.RefreshStatus();
+                if (picture == this._picture)
+                {
+                    ShowDetection(picture);
+                }
+            }
+        }
+        #endregion
+
+        #region Helper Function -> Show Detection
+        /// <summary>
+        /// the result of the detection of the picture on show: the ring boxes, or a note that the ellipse is drawn by hand
+        /// </summary>
+        private void ShowDetection(TrayPicture picture)
+        {
+            if (picture.DetectedGrid != null)
+            {
+                OpenScalePanel(picture);
+                ShowLockState();
+            }
+            else if (picture.Canvas.HasBackgroundImage && !picture.Canvas.HasDiagram)
+            {
+                Note.Show("No polar grid found. Draw the ellipse round the diagram by hand.", isWarning: true);
             }
         }
         #endregion
@@ -204,14 +487,16 @@ namespace AntennaReader
         /// <summary>
         /// the detected grid with the ellipse as the user left it: moved or resized, it is the outermost ring (the user's correction wins)
         /// </summary>
-        private GridCalibration GridWithUserEllipse(GridCalibration detected)
+        private GridCalibration GridWithUserEllipse(TrayPicture picture)
         {
-            if (drawingCanvas.DiagramCenter is not Point centre)
+            GridCalibration detected = picture.DetectedGrid!;
+            DrawingCanvas canvas = picture.Canvas;
+            if (canvas.DiagramCenter is not Point centre)
             {
                 return detected;
             }
-            return detected.WithOuterEllipse(centre.X - drawingCanvas.BackgroundDrawX, centre.Y - drawingCanvas.BackgroundDrawY,
-                                             drawingCanvas.DiagramRadiusX, drawingCanvas.DiagramRadiusY);
+            return detected.WithOuterEllipse(centre.X - canvas.BackgroundDrawX, centre.Y - canvas.BackgroundDrawY,
+                                             canvas.DiagramRadiusX, canvas.DiagramRadiusY);
         }
         #endregion
 
@@ -250,36 +535,8 @@ namespace AntennaReader
 
             // 4. grid and chosen curve for the tracer
             drawingCanvas.SetDetectedCurve(calibration, curveStrokeIndex);
-            _appliedGrid = calibration;
+            _picture.AppliedGrid = calibration;
             SetLocked(true);
-        }
-        #endregion
-
-        #region Click -> Delete Image From Canvas
-        /// <summary>
-        /// if there is a background image, it deletes it from the canvas.
-        /// </summary>
-        /// <param name="sender"></param>
-        /// <param name="e"></param>
-        private void DeleteBackgroundImageFromCanvas_Click(object sender, RoutedEventArgs e)
-        {
-            // if no BG image, return
-            if (!drawingCanvas.HasBackgroundImage)
-            {
-                return;
-            }
-            // otherwise
-            bool confirmed = AppDialog.Ask(
-                owner: this,
-                caption: "Remove Image",
-                message: "Remove the background image from the canvas? This cannot be undone.",
-                confirmText: "Remove",
-                isDanger: true);
-            if (confirmed)
-            {
-                scalePanel.Close();
-                drawingCanvas.DeleteBackgroundImage();
-            }
         }
         #endregion
 
@@ -353,131 +610,172 @@ namespace AntennaReader
 
         #region Click -> Save to Database
         /// <summary>
-        /// opens dialog window to save the current diagram to the database.
+        /// saves the picture on show to the database
         /// </summary>
-        /// <param name="sender"></param>
-        /// <param name="e"></param>
         private void SaveDB_Click(object sender, RoutedEventArgs e)
         {
-            // check if user has meaured at least 2 points
             if (drawingCanvas.measurements.Count < 2)
             {
                 Note.Show("Measure at least 2 points before saving.", isWarning: true);
                 return;
             }
-
-            // ask if the traced curve is probably wrong
-            if (drawingCanvas.Check != null && drawingCanvas.Check.Blockers.Count > 0)
+            if (this._picture.IsSaved)
             {
+                Note.Show($"Antenna {this._picture.Name} is already saved.");
+                return;
+            }
+            SavePictures(new List<TrayPicture> { this._picture });
+        }
+        #endregion
+
+        #region Click -> Save All
+        private void SaveAll_Click(object sender, RoutedEventArgs e)
+        {
+            SavePictures(Tray.Pictures.ToList());
+        }
+        #endregion
+
+        #region Helper Function -> Save Pictures
+        /// <summary>
+        /// saves the traced pictures that are not saved yet. unnamed ones get one reminder and stay in the tray, doubtful curves are
+        /// asked about, owner, state and city are asked once, and a taken name gets a free one offered (name-2) or replaces the saved antenna
+        /// </summary>
+        private void SavePictures(List<TrayPicture> pictures)
+        {
+            // 1. traced and not saved yet
+            List<TrayPicture> toSave = pictures.Where(picture => picture.Canvas.measurements.Count >= 2 && !picture.IsSaved).ToList();
+            if (toSave.Count == 0)
+            {
+                Note.Show("No traced picture waits to be saved.");
+                return;
+            }
+
+            // 2. the unnamed ones: one reminder; they stay in the tray
+            List<TrayPicture> unnamed = toSave.Where(picture => !picture.IsNamed).ToList();
+            if (unnamed.Count > 0)
+            {
+                string labels = string.Join(", ", unnamed.Select(picture => picture.Label));
+                bool saveOthers = unnamed.Count < toSave.Count && AppDialog.Ask(
+                    owner: this,
+                    caption: "Pictures Without Name",
+                    message: $"You forgot to name {unnamed.Count} picture(s): {labels}.\n\nSave the other {toSave.Count - unnamed.Count} now? The unnamed ones stay in the tray.",
+                    confirmText: "Save the Others");
+                if (!saveOthers)
+                {
+                    ShowPicture(unnamed[0]);
+                    Note.Show((unnamed.Count == 1) ? "Type the antenna name next to Save first." : $"You forgot to name {unnamed.Count} pictures: {labels}.", isWarning: true);
+                    NameBox.Focus();
+                    return;
+                }
+                toSave = toSave.Except(unnamed).ToList();
+            }
+
+            // 3. curves that may be wrong
+            List<TrayPicture> doubtful = toSave.Where(picture => picture.Status == PictureStatus.Doubtful).ToList();
+            if (doubtful.Count > 0)
+            {
+                string reasons = string.Join("\n\n", doubtful.Select(picture => $"{picture.Name}:\n" + string.Join("\n", picture.Canvas.Check!.Blockers)));
                 bool saveAnyway = AppDialog.Ask(
                     owner: this,
                     caption: "Doubtful Curve",
-                    message: "The curve may be wrong:\n\n" + string.Join("\n\n", drawingCanvas.Check.Blockers) + "\n\nSave it anyway?",
+                    message: "The curve may be wrong:\n\n" + reasons + "\n\nSave anyway?",
                     confirmText: "Save Anyway");
                 if (!saveAnyway) return;
             }
 
-            SaveDialog dlg = new SaveDialog();
-            dlg.Owner = this;
-            bool? result = dlg.ShowDialog();
-            if (result != true) return;
+            // 4. owner, state and city, once for all
+            SaveDialog dialog = new SaveDialog(toSave.Count, _lastOwner, _lastState, _lastCity) { Owner = this };
+            if (dialog.ShowDialog() != true) return;
+            _lastOwner = dialog.owner;
+            _lastState = dialog.state;
+            _lastCity = dialog.city;
 
-            string antennaName = dlg.antennaName;
-            string owner = dlg.owner;
-            string state = dlg.state;
-            string city = dlg.city;
-
+            // 5. each under its name, a free one, or in place of the saved antenna
             try
             {
-                // raw db values that user has measured (angle, db)
-                Dictionary<int, double> rawDb = drawingCanvas.measurements
-                    .ToDictionary(kv => kv.Key, kv => kv.Value.Item1);
-
-                // interpolated values based on raw db and current interpolation mode
-                Dictionary<int, double> interpolatedValues =
-                    Interpolator.Interpolate(rawDb, drawingCanvas.InterpolationMode, drawingCanvas.Setting);
-
-                using (AppDbContext db = new AppDbContext())
+                List<string> taken = AntennaNameService.NamesInDatabase();
+                List<string> saved = new List<string>();
+                bool isReplaced = false;
+                foreach (TrayPicture picture in toSave)
                 {
-                    // check if diagram already exists
-                    AntennaDiagram? oldDiagram = db.AntennaDiagrams
-                        .Include(d => d.Measurements)
-                        .Include(d => d.InterpolatedMeasurements)
-                        .FirstOrDefault(d => d.AntennaName.ToLower() == antennaName.ToLower());
-                    // overwite if it exists
-                    if (oldDiagram != null)
+                    string? name = ChooseName(picture, taken);
+                    if (name == null)
                     {
-                        oldDiagram.AntennaOwner = owner ?? string.Empty;
-                        oldDiagram.State = state ?? string.Empty;
-                        oldDiagram.City = city ?? string.Empty;
-                        oldDiagram.CreateDate = DateTime.Now;
-
-                        db.AntennaMeasurements.RemoveRange(oldDiagram.Measurements);
-                        db.AntennaInterpolatedMeasurements.RemoveRange(oldDiagram.InterpolatedMeasurements);
-                        oldDiagram.Measurements.Clear();
-                        oldDiagram.InterpolatedMeasurements.Clear();
-
-                        foreach (KeyValuePair<int, (double, Point)> kvp in drawingCanvas.measurements)
-                        {
-                            oldDiagram.Measurements.Add(new AntennaMeasurement
-                            {
-                                Angle = kvp.Key,
-                                DbValue = kvp.Value.Item1
-                            });
-                        }
-
-                        foreach (KeyValuePair<int, double> kvp in interpolatedValues)
-                        {
-                            oldDiagram.InterpolatedMeasurements.Add(new AntennaInterpolatedMeasurement
-                            {
-                                Angle = kvp.Key,
-                                DbValue = kvp.Value
-                            });
-                        }
-
-                        db.SaveChanges();
-
-                        Note.Show($"Antenna {antennaName} was overwritten in the database.");
-                        return;
+                        continue;
                     }
-                    // create new diagram if it doesn't exist
-                    AntennaDiagram newDiagram = new AntennaDiagram
-                    {
-                        AntennaName = antennaName,
-                        AntennaOwner = owner ?? string.Empty,
-                        State = state ?? string.Empty,
-                        City = city ?? string.Empty,
-                        CreateDate = DateTime.Now
-                    };
-
-                    foreach (KeyValuePair<int, (double, Point)> kvp in drawingCanvas.measurements)
-                    {
-                        newDiagram.Measurements.Add(new AntennaMeasurement
-                        {
-                            Angle = kvp.Key,
-                            DbValue = kvp.Value.Item1
-                        });
-                    }
-
-                    foreach (KeyValuePair<int, double> kvp in interpolatedValues)
-                    {
-                        newDiagram.InterpolatedMeasurements.Add(new AntennaInterpolatedMeasurement
-                        {
-                            Angle = kvp.Key,
-                            DbValue = kvp.Value
-                        });
-                    }
-
-                    db.AntennaDiagrams.Add(newDiagram);
-                    db.SaveChanges();
+                    Dictionary<int, double> measured = picture.Canvas.measurements.ToDictionary(kv => kv.Key, kv => kv.Value.Item1);
+                    Dictionary<int, double> interpolated = Interpolator.Interpolate(measured, picture.Canvas.InterpolationMode, picture.Canvas.Setting);
+                    isReplaced = DiagramStoreService.Save(name, dialog.owner, dialog.state, dialog.city, measured, interpolated);
+                    picture.IsSaved = true;
+                    picture.RefreshStatus();
+                    taken.Add(name);
+                    saved.Add(name);
                 }
-
-                Note.Show($"Antenna {antennaName} has been saved to the database.");
+                if (saved.Count == 1)
+                {
+                    Note.Show(isReplaced ? $"Antenna {saved[0]} was replaced in the database." : $"Antenna {saved[0]} has been saved to the database.");
+                }
+                else if (saved.Count > 1)
+                {
+                    Note.Show($"{saved.Count} antennas saved: {string.Join(", ", saved)}.");
+                }
             }
             catch (Exception ex)
             {
                 AppDialog.Tell(this, AppDialog.Kind.Error, "Saving Failed", $"Error saving to database: {ex.Message}");
             }
+        }
+        #endregion
+
+        #region Helper Function -> Choose Name
+        /// <summary>
+        /// the picture's name; when it is taken, a free one (name-2, name-3, ...) is offered as Windows does, or the saved antenna is
+        /// replaced. null -> the user skipped this picture
+        /// </summary>
+        private string? ChooseName(TrayPicture picture, List<string> taken)
+        {
+            if (!taken.Contains(picture.Name, StringComparer.OrdinalIgnoreCase))
+            {
+                return picture.Name;
+            }
+            string free = AntennaNameService.FreeName(picture.Name, taken);
+            int answer = AppDialog.Choose(
+                owner: this,
+                caption: "Name Taken",
+                message: $"An antenna named {picture.Name} is already in the database.",
+                firstText: $"Save as {free}",
+                secondText: "Replace It");
+            if (answer == 0)
+            {
+                picture.Name = free;
+                if (picture == this._picture)
+                {
+                    NameBox.Text = free;
+                }
+            }
+            return (answer == -1) ? null : picture.Name;
+        }
+        #endregion
+
+        #region Closing -> Unsaved Pictures
+        /// <summary>
+        /// the last reminder: traced pictures that are not saved (and how many of them have no name)
+        /// </summary>
+        private void MainWindow_Closing(object? sender, System.ComponentModel.CancelEventArgs e)
+        {
+            List<TrayPicture> unsaved = Tray.Pictures.Where(p => p.Status == PictureStatus.Traced || p.Status == PictureStatus.Doubtful).ToList();
+            if (unsaved.Count == 0)
+            {
+                return;
+            }
+            int unnamed = unsaved.Count(p => !p.IsNamed);
+            string withoutName = (unnamed > 0) ? $", {unnamed} of them without a name" : string.Empty;
+            e.Cancel = !AppDialog.Ask(
+                owner: this,
+                caption: "Unsaved Pictures",
+                message: $"{unsaved.Count} traced picture(s) are not saved yet{withoutName}. Close anyway?",
+                confirmText: "Close",
+                isDanger: true);
         }
         #endregion
 
@@ -530,7 +828,7 @@ namespace AntennaReader
                 return;
             }
             drawingCanvas.DeleteDiagram();
-            scalePanel.Close(); // a hand-drawn diagram follows
+            CloseScalePanel(); // a hand-drawn diagram follows
             SetLocked(false);
 
             // Clear algorithm memory if diagram is wiped
@@ -581,10 +879,10 @@ namespace AntennaReader
         /// </summary>
         private void Unlock()
         {
-            if (_appliedGrid != null && drawingCanvas.DiagramCenter is Point centre)
+            if (_picture.AppliedGrid != null && drawingCanvas.DiagramCenter is Point centre)
             {
-                double radiusX = _appliedGrid.RingRadiiX[0];
-                double radiusY = _appliedGrid.RingRadiiY[0];
+                double radiusX = _picture.AppliedGrid.RingRadiiX[0];
+                double radiusY = _picture.AppliedGrid.RingRadiiY[0];
                 drawingCanvas.SetDiagramBounds(new Point(centre.X - radiusX, centre.Y - radiusY), new Point(centre.X + radiusX, centre.Y + radiusY));
             }
             SetLocked(false);
@@ -600,7 +898,7 @@ namespace AntennaReader
             drawingCanvas.IsLocked = locked;
             if (!locked)
             {
-                _appliedGrid = null;
+                _picture.AppliedGrid = null;
             }
             drawingCanvas.Focus();
             ShowLockState();
@@ -691,22 +989,24 @@ namespace AntennaReader
         /// </summary>
         private async void TraceDetectedCurve(IReadOnlyList<(double AzimuthDeg, double RadiusPx)> anchors, IReadOnlyList<double> rejectedTipsDeg, bool isDebug)
         {
-            // 1. inputs: the grid about the ellipse's current centre, and the kept cost map unless it was made about another centre
-            IReadOnlyList<(double AzimuthDeg, double RadiusPx)> anchorsBefore = drawingCanvas.Anchors;
-            GridCalibration calibration = drawingCanvas.CurveCalibration()!;
-            int curveStrokeIndex = drawingCanvas.CurveStrokeIndex;
-            TracePreparation? kept = drawingCanvas.CurvePreparation;
+            // 1. inputs: the grid about the ellipse's current centre, and the kept cost map unless it was made about another centre;
+            //    the canvas of the picture on show now, so the result lands there even if another picture is shown meanwhile
+            DrawingCanvas canvas = drawingCanvas;
+            IReadOnlyList<(double AzimuthDeg, double RadiusPx)> anchorsBefore = canvas.Anchors;
+            GridCalibration calibration = canvas.CurveCalibration()!;
+            int curveStrokeIndex = canvas.CurveStrokeIndex;
+            TracePreparation? kept = canvas.CurvePreparation;
             if (kept != null && (kept.Calibration.CentreX != calibration.CentreX || kept.Calibration.CentreY != calibration.CentreY))
             {
                 kept = null;
             }
 
             Mouse.OverrideCursor = Cursors.Wait;
-            drawingCanvas.IsHitTestVisible = false; // no further anchor until this one is traced
+            canvas.IsHitTestVisible = false; // no further anchor until this one is traced
             try
             {
                 // 2. off the UI thread: the cost map if none is kept (up to a few seconds), then the path; the image only when needed
-                using OpenCvSharp.Mat? image = (kept == null || isDebug) ? ImageProcessingPipeline.ReadBackgroundImage(drawingCanvas) : null;
+                using OpenCvSharp.Mat? image = (kept == null || isDebug) ? ImageProcessingPipeline.ReadBackgroundImage(canvas) : null;
                 TracePreparation preparation = kept ?? await Task.Run(() => CurveTracerService.PrepareTrace(image!, calibration, curveStrokeIndex));
                 TraceResult trace = await Task.Run(() => CurveTracerService.TraceCurve(preparation, anchors, rejectedTipsDeg));
                 TraceCheck check = await Task.Run(() => TraceCheckService.CheckTrace(preparation, trace));
@@ -716,7 +1016,7 @@ namespace AntennaReader
                 }
 
                 // 3. an undo, a deletion, another image or another curve meanwhile replaced the canvas's anchors -> the result is stale
-                if (!ReferenceEquals(drawingCanvas.Anchors, anchorsBefore))
+                if (!ReferenceEquals(canvas.Anchors, anchorsBefore))
                 {
                     return;
                 }
@@ -725,10 +1025,10 @@ namespace AntennaReader
                 Dictionary<int, double> measurements = new Dictionary<int, double>();
                 for (int degree = 0; degree < 360; degree++)
                 {
-                    measurements[degree] = drawingCanvas.DbFromDistance(trace.RadiiPerDegree[degree] / drawingCanvas.DiagramRadiusY);
+                    measurements[degree] = canvas.DbFromDistance(trace.RadiiPerDegree[degree] / canvas.DiagramRadiusY);
                 }
                 List<(double AzimuthDeg, double RadiusPx)> autoTips = trace.Tips.Where(tip => tip.Source == TipSource.Auto).Select(tip => (tip.AzimuthDeg, tip.RadiusPx)).ToList();
-                drawingCanvas.SetTracedCurve(measurements, trace.Anchors, autoTips, rejectedTipsDeg, check, preparation);
+                canvas.SetTracedCurve(measurements, trace.Anchors, autoTips, rejectedTipsDeg, check, preparation);
                 _lastUsedAlgorithm = null; // live tuning would replace the traced curve with the old algorithm's
                 if (isDebug)
                 {
@@ -741,7 +1041,7 @@ namespace AntennaReader
             }
             finally
             {
-                drawingCanvas.IsHitTestVisible = true;
+                canvas.IsHitTestVisible = true;
                 Mouse.OverrideCursor = null;
             }
         }

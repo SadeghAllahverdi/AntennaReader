@@ -24,6 +24,7 @@
         <Border Grid.Row="1" Style="{StaticResource ButtonBar}">
             <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
                 <Button x:Name="ConfirmButton" Style="{StaticResource AccentBtn}" Click="Confirm_Click"/>
+                <Button x:Name="SecondButton" Visibility="Collapsed" Click="Second_Click"/>
                 <Button x:Name="CancelButton" Content="Cancel" IsCancel="True" Visibility="Collapsed"/>
             </StackPanel>
         </Border>
