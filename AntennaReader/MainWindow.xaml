@@ -19,10 +19,8 @@
         <KeyBinding Key="S" Modifiers="Ctrl+Shift" Command="{x:Static local:MainWindow.SaveDBCommand}"/>
 
         <KeyBinding Key="L" Modifiers="Ctrl" Command="{x:Static local:MainWindow.ApplyOrEditCommand}"/>
-        <KeyBinding Key="F" Modifiers="Ctrl" Command="{x:Static local:MainWindow.ToggleScaleModeCommand}"/>
 
-        <KeyBinding Key="H" Modifiers="Ctrl" Command="{x:Static local:MainWindow.TraceCurveCommand}"/>
-        <KeyBinding Key="H" Modifiers="Ctrl+Alt" Command="{x:Static local:MainWindow.TraceCurveDebugCommand}"/>
+        <KeyBinding Key="H" Modifiers="Ctrl" Command="{x:Static local:MainWindow.TraceCurveDebugCommand}"/>
 
         <KeyBinding Key="D" Modifiers="Ctrl+Shift" Command="{x:Static local:MainWindow.DeleteDiagramCommand}"/>
         <KeyBinding Key="P" Modifiers="Ctrl+Shift" Command="{x:Static local:MainWindow.DeletePointsCommand}"/>
@@ -37,113 +35,109 @@
     <Grid>
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto"/>
-            <RowDefinition Height="Auto"/>
             <RowDefinition Height="*"/>
             <RowDefinition Height="Auto"/>
         </Grid.RowDefinitions>
 
-        <!-- menu: the rare commands -->
-        <DockPanel Grid.Row="0" LastChildFill="True" Background="{StaticResource SurfaceBrush}">
-            <TextBlock x:Name="AntennaNameText"
-                       DockPanel.Dock="Right"
-                       Margin="12,0,12,0"
-                       VerticalAlignment="Center"
-                       FontWeight="Bold"
-                       Text="No antenna loaded"/>
+        <!-- the one bar: the steps of a diagram from left to right; at the right end the settings and the rare commands -->
+        <Border Grid.Row="0" Background="{StaticResource ChromeBrush}" BorderBrush="{StaticResource StrokeBrush}" BorderThickness="0,0,0,1">
+            <DockPanel Margin="4,2">
+                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                    <Button Style="{StaticResource IconButton}" Click="OpenSettings_Click" ToolTip="Diagram settings (Ctrl + M)">
+                        <Path Data="{StaticResource IconSettings}" Style="{StaticResource Icon}"/>
+                    </Button>
+                    <Button x:Name="MoreButton" Style="{StaticResource IconButton}" Click="More_Click" ToolTip="More commands">
+                        <Path Data="{StaticResource IconMore}" Style="{StaticResource Icon}"/>
+                        <Button.ContextMenu>
+                            <ContextMenu>
+                                <MenuItem Header="Save All Pictures of the Tray" Click="SaveAll_Click"/>
+                                <MenuItem Header="Remove Picture From Tray" InputGestureText="Ctrl + D" Click="RemovePicture_Click"/>
+                                <MenuItem Header="Manage Preferences..." InputGestureText="Ctrl + Shift + M" Click="OpenPreferences_Click"/>
+                                <MenuItem Header="Open Debug Folder" Click="OpenDebugFolder_Click"/>
+                                <Separator/>
+                                <MenuItem Header="Delete All Points" InputGestureText="Ctrl + Shift + P" Foreground="{StaticResource DangerBrush}" Click="DeletePoints_Click"/>
+                                <MenuItem Header="Delete Diagram" InputGestureText="Ctrl + Shift + D" Foreground="{StaticResource DangerBrush}" Click="DeleteDiagram_Click"/>
+                            </ContextMenu>
+                        </Button.ContextMenu>
+                    </Button>
+                </StackPanel>
 
-            <Menu DockPanel.Dock="Left" Background="Transparent">
-                <MenuItem Header="File">
-                    <MenuItem Header="Open Pictures (Ctrl + O)" Click="OpenImage_Click"/>
-                    <MenuItem Header="Remove Picture From Tray (Ctrl + D)" Click="RemovePicture_Click"/>
-                    <Separator/>
-                    <MenuItem Header="Open Database Browser (Ctrl + Shift + O)" Click="OpenDB_Click"/>
-                    <MenuItem Header="Save to Database (Ctrl + Shift + S)" Click="SaveDB_Click"/>
-                    <MenuItem Header="Save All Pictures of the Tray" Click="SaveAll_Click"/>
-                    <Separator/>
-                    <MenuItem Header="Open Image Folder" Click="OpenImageFolder_Click"/>
-                    <MenuItem Header="Open Debug Folder" Click="OpenDebugFolder_Click"/>
-                    <MenuItem Header="Open Extract Folder" Click="OpenExportFolder_Click"/>
-                </MenuItem>
+                <StackPanel DockPanel.Dock="Left" Orientation="Horizontal">
+                    <!-- pictures -->
+                    <Button Style="{StaticResource IconButton}" Click="OpenImage_Click" ToolTip="Open pictures (Ctrl + O)">
+                        <Path Data="{StaticResource IconOpen}" Style="{StaticResource Icon}"/>
+                    </Button>
+                    <Button Style="{StaticResource IconButton}" Click="OpenDB_Click" ToolTip="Database browser (Ctrl + Shift + O)">
+                        <Path Data="{StaticResource IconDatabase}" Style="{StaticResource Icon}"/>
+                    </Button>
+                    <Rectangle Style="{StaticResource ToolbarSeparator}"/>
 
-                <MenuItem Header="Edit">
-                    <MenuItem Header="Undo (Ctrl + Z)" Click="Undo_Click"/>
-                    <MenuItem Header="Redo (Ctrl + Y)" Click="Redo_Click"/>
-                    <Separator/>
-                    <MenuItem Header="Detect Grid Again" Click="Detect_Click"/>
-                    <MenuItem x:Name="ApplyMenuItem" Header="Apply (Ctrl + L)" Click="ApplyOrEdit_Click"/>
-                    <MenuItem Header="Trace Curve Again (Ctrl + H)" Click="TraceCurve_Click"/>
-                    <MenuItem Header="Trace With Debug Pictures (Ctrl + Alt + H)" Click="TraceCurveDebug_Click"/>
-                    <MenuItem x:Name="PenMenuItem" Header="Pen: Draw Where the Curve Goes" IsCheckable="True" Click="Pen_Click"/>
-                    <Separator/>
-                    <MenuItem Header="Delete All Points (Ctrl + Shift + P)" Click="DeletePoints_Click"/>
-                    <MenuItem Header="Delete Diagram (Ctrl + Shift + D)" Click="DeleteDiagram_Click"/>
-                </MenuItem>
+                    <!-- diagram: Apply is the one filled button while it is the step to take next -->
+                    <Button Style="{StaticResource IconButton}" Click="Detect_Click" ToolTip="Detect the grid again">
+                        <Path Data="{StaticResource IconDetect}" Style="{StaticResource Icon}"/>
+                    </Button>
+                    <local:ScalePanel x:Name="scalePanel" Visibility="Collapsed"/>
+                    <Button x:Name="ApplyButton" Style="{StaticResource IconButton}" Click="ApplyOrEdit_Click">
+                        <Path x:Name="ApplyIcon" Data="{StaticResource IconApply}" Style="{StaticResource Icon}"/>
+                    </Button>
+                    <Rectangle Style="{StaticResource ToolbarSeparator}"/>
 
-                <MenuItem Header="View">
-                    <MenuItem x:Name="OverlayMenuItem" Header="Hide Lines (hold Space)" IsCheckable="True" Click="Overlay_Click"/>
-                    <MenuItem Header="Value List" IsCheckable="True" IsChecked="True" Click="ValueList_Click"/>
-                    <MenuItem Header="Toggle Scale Mode (Ctrl + F)" Click="ToggleScaleMode_Click"/>
-                </MenuItem>
+                    <!-- curve: asleep until a diagram on a detected grid is applied -->
+                    <Button x:Name="PenButton" Style="{StaticResource IconButton}" Click="Pen_Click" IsEnabled="False"
+                            ToolTip="Pen: draw where the curve goes. The curve follows your line, snaps to the ink next to it, and stays that way.&#x0a;Draw again to change it. Undo takes a line back.">
+                        <Path Data="{StaticResource IconPen}" Style="{StaticResource Icon}"/>
+                    </Button>
+                    <Button x:Name="RetraceButton" Style="{StaticResource IconButton}" Click="TraceCurve_Click" IsEnabled="False" ToolTip="Trace the curve again">
+                        <Path Data="{StaticResource IconRetrace}" Style="{StaticResource Icon}"/>
+                    </Button>
+                    <Button x:Name="DebugButton" Style="{StaticResource IconButton}" Click="TraceCurveDebug_Click" IsEnabled="False"
+                            ToolTip="Trace with debug pictures (Ctrl + H): writes a picture of every stage of the engine and opens their folder.&#x0a;Only for looking inside the engine.">
+                        <Path Data="{StaticResource IconDebug}" Style="{StaticResource QuietIcon}"/>
+                    </Button>
+                    <Rectangle Style="{StaticResource ToolbarSeparator}"/>
 
-                <MenuItem Header="Settings">
-                    <MenuItem Header="Diagram Settings... (Ctrl + M)" Click="OpenSettings_Click"/>
-                    <MenuItem Header="Manage Preferences... (Ctrl + Shift + M)" Click="OpenPreferences_Click"/>
-                </MenuItem>
-            </Menu>
-        </DockPanel>
+                    <!-- history -->
+                    <Button Style="{StaticResource IconButton}" Click="Undo_Click" ToolTip="Undo (Ctrl + Z)">
+                        <Path Data="{StaticResource IconUndo}" Style="{StaticResource Icon}"/>
+                    </Button>
+                    <Button Style="{StaticResource IconButton}" Click="Redo_Click" ToolTip="Redo (Ctrl + Y)">
+                        <Path Data="{StaticResource IconRedo}" Style="{StaticResource Icon}"/>
+                    </Button>
+                    <Rectangle Style="{StaticResource ToolbarSeparator}"/>
 
-        <!-- toolbar: the steps of a diagram from left to right -->
-        <Border Grid.Row="1" Background="{StaticResource ChromeBrush}" BorderBrush="{StaticResource StrokeBrush}" BorderThickness="0,1">
-            <StackPanel Orientation="Horizontal" Margin="4,2">
-                <Button Style="{StaticResource IconButton}" Click="OpenImage_Click" ToolTip="Open pictures (Ctrl + O)">
-                    <Path Data="{StaticResource IconOpen}" Style="{StaticResource Icon}"/>
-                </Button>
-                <Button Style="{StaticResource IconButton}" Click="Detect_Click" ToolTip="Detect the grid again">
-                    <Path Data="{StaticResource IconDetect}" Style="{StaticResource Icon}"/>
-                </Button>
-                <Rectangle Style="{StaticResource ToolbarSeparator}"/>
+                    <!-- view -->
+                    <Button Style="{StaticResource IconButton}" Click="Overlay_Click">
+                        <Path x:Name="OverlayIcon" Data="{StaticResource IconShow}" Style="{StaticResource Icon}"/>
+                    </Button>
+                    <Button x:Name="ValueListButton" Style="{StaticResource IconButton}" Click="ValueList_Click" Background="{StaticResource ToolOnBrush}" ToolTip="Value list on or off">
+                        <Path Data="{StaticResource IconTable}" Style="{StaticResource Icon}"/>
+                    </Button>
+                    <Rectangle Style="{StaticResource ToolbarSeparator}"/>
 
-                <local:ScalePanel x:Name="scalePanel" Visibility="Collapsed"/>
-                <Button x:Name="ApplyButton" Style="{StaticResource IconButton}" Click="ApplyOrEdit_Click">
-                    <Path x:Name="ApplyIcon" Data="{StaticResource IconApply}" Style="{StaticResource Icon}"/>
-                </Button>
-                <Button x:Name="PenButton" Style="{StaticResource IconButton}" Click="Pen_Click"
-                        ToolTip="Pen: draw where the curve goes. The curve follows your line, snaps to the ink next to it, and stays that way.&#x0a;Draw again to change it. Undo takes a line back.">
-                    <Path Data="{StaticResource IconPen}" Style="{StaticResource Icon}"/>
-                </Button>
-                <Rectangle Style="{StaticResource ToolbarSeparator}"/>
+                    <!-- save -->
+                    <TextBox x:Name="NameBox" Width="220" Height="28" Margin="2,0,4,0" Tag="Antenna name" TextChanged="NameBox_TextChanged"
+                             ToolTip="Antenna name, for example antennaID_stationName (letters, digits, _ and -)"/>
+                    <Button Style="{StaticResource IconButton}" Click="SaveDB_Click" ToolTip="Save to database (Ctrl + Shift + S)">
+                        <Path Data="{StaticResource IconSave}" Style="{StaticResource Icon}"/>
+                    </Button>
+                    <Border x:Name="SaveWarning" Style="{StaticResource IconHolder}" Visibility="Collapsed">
+                        <Path Data="{StaticResource IconWarning}" Style="{StaticResource Icon}" Fill="{StaticResource WarningBrush}"/>
+                    </Border>
+                </StackPanel>
 
-                <Button Style="{StaticResource IconButton}" Click="Undo_Click" ToolTip="Undo (Ctrl + Z)">
-                    <Path Data="{StaticResource IconUndo}" Style="{StaticResource Icon}"/>
-                </Button>
-                <Button Style="{StaticResource IconButton}" Click="Redo_Click" ToolTip="Redo (Ctrl + Y)">
-                    <Path Data="{StaticResource IconRedo}" Style="{StaticResource Icon}"/>
-                </Button>
-                <Rectangle Style="{StaticResource ToolbarSeparator}"/>
-
-                <Button Style="{StaticResource IconButton}" Click="Overlay_Click">
-                    <Path x:Name="OverlayIcon" Data="{StaticResource IconShow}" Style="{StaticResource Icon}"/>
-                </Button>
-                <Rectangle Style="{StaticResource ToolbarSeparator}"/>
-
-                <TextBox x:Name="NameBox" Width="220" Height="28" Margin="2,0,4,0" Tag="Antenna name" TextChanged="NameBox_TextChanged"
-                         ToolTip="Antenna name, for example antennaID_stationName (letters, digits, _ and -)"/>
-                <Button Style="{StaticResource IconButton}" Click="SaveDB_Click" ToolTip="Save to database (Ctrl + Shift + S)">
-                    <Path Data="{StaticResource IconSave}" Style="{StaticResource Icon}"/>
-                </Button>
-                <Border x:Name="SaveWarning" Style="{StaticResource IconHolder}" Visibility="Collapsed">
-                    <Path Data="{StaticResource IconWarning}" Style="{StaticResource Icon}" Fill="{StaticResource WarningBrush}"/>
-                </Border>
-            </StackPanel>
+                <!-- the diagram loaded from the database takes the room that is left -->
+                <TextBlock x:Name="AntennaNameText" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="12,0,8,0"
+                           FontWeight="Bold" TextTrimming="CharacterEllipsis" Text="No antenna loaded"/>
+            </DockPanel>
         </Border>
 
         <!-- one canvas per picture, all in this cell: the picture on show is visible, the others hidden -->
-        <Grid x:Name="CanvasHost" Grid.Row="2"/>
+        <Grid x:Name="CanvasHost" Grid.Row="1"/>
 
-        <local:StatusNote x:Name="Note" Grid.Row="2"/>
+        <local:StatusNote x:Name="Note" Grid.Row="1"/>
 
-        <local:ValueList x:Name="Values" Grid.Row="2"/>
+        <local:ValueList x:Name="Values" Grid.Row="1"/>
 
-        <local:PictureTray x:Name="Tray" Grid.Row="3" Visibility="Collapsed"/>
+        <local:PictureTray x:Name="Tray" Grid.Row="2" Visibility="Collapsed"/>
     </Grid>
 </Window>

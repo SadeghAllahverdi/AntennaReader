@@ -80,9 +80,7 @@ You can also open `AntennaReader.sln` in Visual Studio and run the `AntennaReade
 | `Ctrl+O` | Open image |
 | `Ctrl+D` | Delete background image |
 | `Ctrl+L` | Lock/unlock diagram |
-| `Ctrl+F` | Toggle scale mode |
-| `Ctrl+H` | Trace the curve again |
-| `Ctrl+Alt+H` | Trace again, write the debug pictures of every stage and open their folder |
+| `Ctrl+H` | Trace again, write the debug pictures of every stage and open their folder |
 | `Ctrl+M` | Open diagram settings |
 | `Ctrl+Shift+M` | Manage saved preferences |
 | `Ctrl+Shift+S` | Save current diagram to database |

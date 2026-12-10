@@ -48,10 +48,8 @@ namespace AntennaReader
 
         public static RoutedUICommand ApplyOrEditCommand = new RoutedUICommand();
 
-        public static RoutedUICommand TraceCurveCommand = new RoutedUICommand();
         public static RoutedUICommand TraceCurveDebugCommand = new RoutedUICommand();
 
-        public static RoutedUICommand ToggleScaleModeCommand = new RoutedUICommand();
         public static RoutedUICommand DeleteDiagramCommand = new RoutedUICommand();
         public static RoutedUICommand DeletePointsCommand = new RoutedUICommand();
 
@@ -75,10 +73,8 @@ namespace AntennaReader
 
             CommandBindings.Add(new CommandBinding(ApplyOrEditCommand, ApplyOrEdit_Click));
 
-            CommandBindings.Add(new CommandBinding(TraceCurveCommand, TraceCurve_Click));
             CommandBindings.Add(new CommandBinding(TraceCurveDebugCommand, TraceCurveDebug_Click));
 
-            CommandBindings.Add(new CommandBinding(ToggleScaleModeCommand, ToggleScaleMode_Click));
             CommandBindings.Add(new CommandBinding(DeleteDiagramCommand, DeleteDiagram_Click));
             CommandBindings.Add(new CommandBinding(DeletePointsCommand, DeletePoints_Click));
 
@@ -553,23 +549,13 @@ namespace AntennaReader
         }
         #endregion
 
-        #region Click -> Open Image, Debug, Export Folder
+        #region Click -> Open Debug Folder
         /// <summary>
-        /// open the app's image, debug or export folder in Windows Explorer
+        /// opens the folder of the debug pictures in Windows Explorer
         /// </summary>
-        private void OpenImageFolder_Click(object sender, RoutedEventArgs e)
-        {
-            ShowFolder(AppPaths.ImageFolder);
-        }
-
         private void OpenDebugFolder_Click(object sender, RoutedEventArgs e)
         {
             ShowFolder(AppPaths.DebugFolder);
-        }
-
-        private void OpenExportFolder_Click(object sender, RoutedEventArgs e)
-        {
-            ShowFolder(AppPaths.ExportFolder);
         }
         #endregion
 
@@ -901,18 +887,27 @@ namespace AntennaReader
 
         #region Helper Function -> Show Lock State
         /// <summary>
-        /// the Apply button and menu item as Apply (unlocked) or Unlock (locked, a lock, so it does not look like the pen); Apply needs the ring numbers and the curve when a grid
-        /// was detected. while unlocked the canvas marks the two rings whose numbers are asked
+        /// the Apply button as Apply (unlocked: the tick, filled while a picture waits for it, as the step to take next) or Unlock
+        /// (locked: a lock, so it does not look like the pen); Apply needs the ring numbers and the curve when a grid was detected.
+        /// the curve tools wake when there is something to trace. while unlocked the canvas marks the two rings whose numbers are asked
         /// </summary>
         private void ShowLockState()
         {
             bool locked = drawingCanvas.IsLocked;
+            bool isNextStep = !locked && drawingCanvas.HasBackgroundImage;
+            ApplyButton.Style = (Style)FindResource(isNextStep ? "PrimaryIconButton" : "IconButton");
             ApplyIcon.Data = (Geometry)FindResource(locked ? "IconLock" : "IconApply");
+            ApplyIcon.Fill = isNextStep ? Brushes.White : (Brush)FindResource("IconBrush");
             ApplyButton.ToolTip = locked
                 ? "Locked (Ctrl + L): click to unlock the diagram and move or resize it"
                 : "Apply (Ctrl + L): lock the diagram and trace the curve";
-            ApplyMenuItem.Header = locked ? "Unlock Diagram (Ctrl + L)" : "Apply (Ctrl + L)";
             ApplyButton.IsEnabled = locked || !scalePanel.IsOpen || scalePanel.IsReady;
+
+            // the pen and the two trace buttons need what the tracer needs: a locked diagram on a detected grid
+            bool canTrace = locked && drawingCanvas.HasDiagram && drawingCanvas.CurveCalibration() != null;
+            PenButton.IsEnabled = canTrace;
+            RetraceButton.IsEnabled = canTrace;
+            DebugButton.IsEnabled = canTrace;
             drawingCanvas.ScaleGrid = (scalePanel.IsOpen && !locked) ? scalePanel.CurrentGrid : null;
             drawingCanvas.InvalidateVisual();
         }
@@ -1044,24 +1039,6 @@ namespace AntennaReader
         }
         #endregion
 
-        #region Click -> Toggle Scale Mode (between log and equal-distance)
-        /// <summary>
-        /// quick shortcut to flip the canvas between log and equal-distance scale modes
-        /// </summary>
-        private void ToggleScaleMode_Click(object sender, RoutedEventArgs e)
-        {
-            // clone the current setting
-            DrawingCanvasSetting newSetting = drawingCanvas.Setting.Clone();
-
-            // apply new scale mode to it
-            newSetting.IsLogScale = !newSetting.IsLogScale;
-            // force lower bound of logarithmic scal to 0 db.
-            if (newSetting.IsLogScale) newSetting.lowerBound = 0.0;
-            drawingCanvas.ApplySetting(newSetting);
-            drawingCanvas.Focus();
-        }
-        #endregion
-
         #region Click -> Open Settings
         /// <summary>
         /// opens the diagram settings; the canvas follows every change at once, Cancel puts the setting back
@@ -1162,23 +1139,36 @@ namespace AntennaReader
 
         #region Helper Function -> Show Pen Mode
         /// <summary>
-        /// the canvas, the pen button (tinted while on) and the menu item after the pen was switched or another picture shown
+        /// the canvas and the pen button (tinted while on) after the pen was switched or another picture shown
         /// </summary>
         private void ShowPenMode()
         {
             drawingCanvas.IsPenMode = _isPenMode;
             PenButton.Background = _isPenMode ? (Brush)FindResource("ToolOnBrush") : Brushes.Transparent;
-            PenMenuItem.IsChecked = _isPenMode;
         }
         #endregion
 
         #region Click -> Value List
         /// <summary>
-        /// shows or hides the table of values right of the canvas; the canvas takes the room
+        /// shows or hides the table of values right of the canvas; its button is tinted while the table is shown
         /// </summary>
         private void ValueList_Click(object sender, RoutedEventArgs e)
         {
-            Values.Visibility = ((MenuItem)sender).IsChecked ? Visibility.Visible : Visibility.Collapsed;
+            bool isShown = Values.Visibility != Visibility.Visible;
+            Values.Visibility = isShown ? Visibility.Visible : Visibility.Collapsed;
+            ValueListButton.Background = isShown ? (Brush)FindResource("ToolOnBrush") : Brushes.Transparent;
+        }
+        #endregion
+
+        #region Click -> More
+        /// <summary>
+        /// opens the menu of the rare and the destructive commands under its button
+        /// </summary>
+        private void More_Click(object sender, RoutedEventArgs e)
+        {
+            MoreButton.ContextMenu.PlacementTarget = MoreButton;
+            MoreButton.ContextMenu.Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom;
+            MoreButton.ContextMenu.IsOpen = true;
         }
         #endregion
 
@@ -1209,14 +1199,13 @@ namespace AntennaReader
 
         #region Helper Function -> Show Overlay
         /// <summary>
-        /// the canvas, the eye button and the menu item after the overlay was hidden or shown
+        /// the canvas and the eye button after the overlay was hidden or shown
         /// </summary>
         private void ShowOverlay()
         {
             drawingCanvas.IsOverlayHidden = _isOverlayHidden || _isSpaceHeld;
             OverlayIcon.Data = (Geometry)FindResource(_isOverlayHidden ? "IconHide" : "IconShow");
             ((Button)OverlayIcon.Parent).ToolTip = _isOverlayHidden ? "Show the diagram lines" : "Hide the diagram lines (or hold Space)";
-            OverlayMenuItem.IsChecked = _isOverlayHidden;
         }
         #endregion
 

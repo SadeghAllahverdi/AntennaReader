@@ -10,7 +10,7 @@ using OpenCvSharp;
 namespace AntennaReader.Services
 {
     /// <summary>
-    /// Pictures of every stage of a trace for the debug folder (Ctrl+Alt+H), painted from what the engine keeps anyway:
+    /// Pictures of every stage of a trace for the debug folder (Ctrl+H), painted from what the engine keeps anyway:
     /// the grid, the cost map, the path and the check.
     /// </summary>
     public static class TraceDebugService
