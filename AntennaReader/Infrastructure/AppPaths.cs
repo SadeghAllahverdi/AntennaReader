@@ -45,6 +45,11 @@ namespace AntennaReader.Infrastructure
             "Debug"
         );
 
+        public static string SettingsPath => System.IO.Path.Combine(
+            BaseFolder,
+            "settings.json"
+        );
+
 
         public static void EnsureFolderExists ()
         {

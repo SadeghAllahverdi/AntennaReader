@@ -20,8 +20,13 @@ namespace AntennaReader.Services
         #region Attributes
         internal const int ColumnCount = 3600;     // polar columns of 0.1 deg
         private const double InnerFraction = 0.01; // rows below this * R0 are blocked; anchors are clamped to them
-        private const float CostPaper = 1.0f;      // cost of paper, and outside the image
-        private const double CurveInkCost = 0.01 + 0.03 + 1e-3; // curve cost at the stroke edge, plus 0.001: at or below it a row is curve ink
+        internal const float CostPaper = 1.0f;     // cost of paper, and outside the image
+        internal const float CostOtherInk = 0.30f; // solid grid, other colours, text
+        internal const float CostBlob = 0.07f;     // pieces of a dark curve's ink as small as labels
+        internal const float CostBridge = 0.05f;   // grid pixels under which a dark curve goes on
+        internal const float CostCurve0 = 0.01f;   // curve cost = CostCurve0 + CostCurve1 / dt^2, dt = distance to the stroke edge ...
+        internal const float CostCurve1 = 0.03f;   // ... so 0.04 at the edge and less towards the centre line
+        internal const double CurveInkCost = CostCurve0 + CostCurve1 + 1e-3; // curve cost at the stroke edge, plus 0.001: at or below it a row is curve ink
         private const int TipMax = 12;             // automatic tip pins per span
         // one solved span: leaves StartColumn at StartRow, arrives at EndRow in EndColumn; entry and exit row of every column it covers
         private readonly record struct SpanPath(int StartColumn, int StartRow, int EndColumn, int EndRow, int[] Columns, int[] EntryRows, int[] ExitRows, double Cost);
@@ -472,11 +477,6 @@ namespace AntennaReader.Services
         private static (double[] Cost, bool[] CurveInk, List<(int Column, double AzimuthDeg, double Row)> TipCandidates) BuildCost(byte[] curve, bool[] ink, bool[]? grid, int half, int rows, double rOuterWork, double strokeWidth)
         {
             const double SpeckArea = 0.5;       // curve pieces smaller than this * stroke width^2 (and than 4 px) are specks
-            const float CostOtherInk = 0.30f;   // solid grid, other colours, text
-            const float CostBridge = 0.05f;     // grid pixels under which a dark curve goes on
-            const float CostBlob = 0.07f;       // pieces of a dark curve's ink as small as labels
-            const float CostCurve0 = 0.01f;     // curve cost = CostCurve0 + CostCurve1 / dt^2, dt = distance to the stroke edge ...
-            const float CostCurve1 = 0.03f;     // ... so 0.04 at the edge and less towards the centre line
             const double HubStrokeWidths = 3.0; // within this many stroke widths of the centre curve ink costs CostOtherInk
 
             // 1. curve ink without the grid and without specks, and its distance to the stroke edge

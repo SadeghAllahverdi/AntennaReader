@@ -108,16 +108,20 @@ namespace AntennaReader
         /// <param name="e"></param>
         private void OpenImage_Click(object sender, RoutedEventArgs e)
         {
+            // the dialog starts where pictures were opened from last; the app's image folder the first time or when that folder is gone
             Directory.CreateDirectory(AppPaths.ImageFolder);
+            AppSettings appSettings = AppSettingsService.Load();
             OpenFileDialog openFileDialog = new OpenFileDialog
             {
                 Filter = "Image Files (*.png;*.jpg;*.jpeg)|*.png;*.jpg;*.jpeg",
-                InitialDirectory = AppPaths.ImageFolder,
+                InitialDirectory = Directory.Exists(appSettings.PictureFolder) ? appSettings.PictureFolder : AppPaths.ImageFolder,
                 Title = "Select pictures of antenna diagrams",
                 Multiselect = true
             };
             if (openFileDialog.ShowDialog() == true)
             {
+                appSettings.PictureFolder = System.IO.Path.GetDirectoryName(openFileDialog.FileNames[0]) ?? "";
+                AppSettingsService.Save(appSettings);
                 OpenPictures(openFileDialog.FileNames);
             }
         }
@@ -549,56 +553,40 @@ namespace AntennaReader
         }
         #endregion
 
-        #region Click -> Open Image Folders
+        #region Click -> Open Image, Debug, Export Folder
         /// <summary>
-        /// Opens the application's Image folder in Windows Explorer.
+        /// open the app's image, debug or export folder in Windows Explorer
         /// </summary>
         private void OpenImageFolder_Click(object sender, RoutedEventArgs e)
         {
-            try
-            {
-                Directory.CreateDirectory(AppPaths.ImageFolder);
-                System.Diagnostics.Process.Start("explorer.exe", AppPaths.ImageFolder);
-            }
-            catch (Exception ex)
-            {
-                AppDialog.Tell(this, AppDialog.Kind.Error, "Folder Not Opened", $"Could not open image folder: {ex.Message}");
-            }
+            ShowFolder(AppPaths.ImageFolder);
         }
-        #endregion
 
-        #region Click -> Open Debug Folder
-        /// <summary>
-        /// Opens the application's OpenCV Debug folder in Windows Explorer.
-        /// </summary>
         private void OpenDebugFolder_Click(object sender, RoutedEventArgs e)
         {
-            try
-            {
-                Directory.CreateDirectory(AppPaths.DebugFolder);
-                System.Diagnostics.Process.Start("explorer.exe", AppPaths.DebugFolder);
-            }
-            catch (Exception ex)
-            {
-                AppDialog.Tell(this, AppDialog.Kind.Error, "Folder Not Opened", $"Could not open debug folder: {ex.Message}");
-            }
+            ShowFolder(AppPaths.DebugFolder);
+        }
+
+        private void OpenExportFolder_Click(object sender, RoutedEventArgs e)
+        {
+            ShowFolder(AppPaths.ExportFolder);
         }
         #endregion
 
-        #region Click -> Open Export Folder
+        #region Helper Function -> Show Folder
         /// <summary>
-        /// Opens the application's Extract/Export data folder in Windows Explorer.
+        /// opens a folder in Windows Explorer, made first when it is not there yet
         /// </summary>
-        private void OpenExportFolder_Click(object sender, RoutedEventArgs e)
+        private void ShowFolder(string folder)
         {
             try
             {
-                Directory.CreateDirectory(AppPaths.ExportFolder);
-                System.Diagnostics.Process.Start("explorer.exe", AppPaths.ExportFolder);
+                Directory.CreateDirectory(folder);
+                System.Diagnostics.Process.Start("explorer.exe", folder);
             }
             catch (Exception ex)
             {
-                AppDialog.Tell(this, AppDialog.Kind.Error, "Folder Not Opened", $"Could not open export folder: {ex.Message}");
+                AppDialog.Tell(this, AppDialog.Kind.Error, "Folder Not Opened", $"Could not open the folder {folder}: {ex.Message}");
             }
         }
         #endregion
@@ -992,6 +980,7 @@ namespace AntennaReader
             // 1. inputs: the grid about the ellipse's current centre, and the kept cost map unless it was made about another centre;
             //    the canvas of the picture on show now, so the result lands there even if another picture is shown meanwhile
             DrawingCanvas canvas = drawingCanvas;
+            string pictureName = System.IO.Path.GetFileNameWithoutExtension(this._picture.FilePath);
             IReadOnlyList<(double AzimuthDeg, double RadiusPx)> anchorsBefore = canvas.Anchors;
             GridCalibration calibration = canvas.CurveCalibration()!;
             int curveStrokeIndex = canvas.CurveStrokeIndex;
@@ -1012,7 +1001,9 @@ namespace AntennaReader
                 TraceCheck check = await Task.Run(() => TraceCheckService.CheckTrace(preparation, trace));
                 if (isDebug)
                 {
-                    TraceDebugService.WriteTracedCurve(image!, calibration, trace);
+                    string debugFolder = await Task.Run(() => TraceDebugService.WritePictures(image!, pictureName, preparation, trace, check));
+                    Note.Show("Debug pictures saved.");
+                    ShowFolder(debugFolder);
                 }
 
                 // 3. an undo, a deletion, another image or another curve meanwhile replaced the canvas's anchors -> the result is stale
@@ -1029,10 +1020,6 @@ namespace AntennaReader
                 }
                 List<(double AzimuthDeg, double RadiusPx)> autoTips = trace.Tips.Where(tip => tip.Source == TipSource.Auto).Select(tip => (tip.AzimuthDeg, tip.RadiusPx)).ToList();
                 canvas.SetTracedCurve(measurements, trace.Anchors, autoTips, rejectedTipsDeg, check, preparation, trace.DrawnRadii);
-                if (isDebug)
-                {
-                    Note.Show("Debug pictures saved to the debug folder.");
-                }
             }
             catch (Exception ex)
             {

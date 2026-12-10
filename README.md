@@ -64,7 +64,7 @@ You can also open `AntennaReader.sln` in Visual Studio and run the `AntennaReade
 
 ## Basic Workflow
 
-1. Open one or more pictures with `Ctrl+O` or by dropping them on the window. Each one gets a card in the tray.
+1. Open one or more pictures with `Ctrl+O` or by dropping them on the window. Each one gets a card in the tray. The Open dialog starts in the folder you opened pictures from last.
 2. The grid is detected and the ellipse is put on the outermost ring. Move or resize the ellipse if it is off.
 3. Type the dB values of the two marked rings and pick the curve.
 4. Apply with `Ctrl+L`: the diagram is locked and the curve is traced.
@@ -82,7 +82,7 @@ You can also open `AntennaReader.sln` in Visual Studio and run the `AntennaReade
 | `Ctrl+L` | Lock/unlock diagram |
 | `Ctrl+F` | Toggle scale mode |
 | `Ctrl+H` | Trace the curve again |
-| `Ctrl+Alt+H` | Trace again and write a debug picture |
+| `Ctrl+Alt+H` | Trace again, write the debug pictures of every stage and open their folder |
 | `Ctrl+M` | Open diagram settings |
 | `Ctrl+Shift+M` | Manage saved preferences |
 | `Ctrl+Shift+S` | Save current diagram to database |
@@ -111,7 +111,8 @@ Important paths:
 | `%LOCALAPPDATA%\AntennaReader\Images` | Default image folder |
 | `%LOCALAPPDATA%\AntennaReader\Images\ML` | ML label JSON output |
 | `%LOCALAPPDATA%\AntennaReader\Exports` | CSV and PAT exports |
-| `%LOCALAPPDATA%\AntennaReader\Debug` | Debug images from extraction runs |
+| `%LOCALAPPDATA%\AntennaReader\Debug\<picture name>` | Debug pictures of a trace: `1_grid`, `2_ink_classes`, `3_cost_map`, `4_traced_curve`, `5_check` (+ `5_check.txt`) |
+| `%LOCALAPPDATA%\AntennaReader\settings.json` | App-wide settings: the folder pictures were opened from last |
 
 Database migrations run automatically when the application starts.
 
@@ -157,7 +158,8 @@ AntennaReader/
     CurveTracerService.cs     # cost map and cheapest path
     TraceCheckService.cs      # doubtful stretches
     CanvasImageService.cs     # the canvas's picture for the services
-    TraceDebugService.cs      # debug picture
+    TraceDebugService.cs      # debug pictures of every stage of a trace
+    AppSettingsService.cs     # app-wide settings file
   DrawingCanvas.cs        # Main interactive diagram canvas
   Interpolator.cs         # 360-degree interpolation modes
   MainWindow.xaml(.cs)    # Main application window and commands
