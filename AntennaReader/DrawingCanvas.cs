@@ -50,6 +50,7 @@ namespace AntennaReader
         private Point _dragStartPoint;                  // start point for drag
         private Point _mousePoint;                      // last mouse position on the diagram
         private Point _origin = new Point(0.0, 0.0);    // orign of the diagram
+        private Point? _panPoint = null;                // screen point the view was last moved to with the middle button; null -> no pan
         private double _zoomFactor = 1.0;               // zoom factor
         public Point? DiagramCenter
         {
@@ -207,6 +208,7 @@ namespace AntennaReader
         private const double RingRadius = 5.0;     // radius of the drawn anchors and tips
         private const double PenWidth = 6.0;       // width of the pen's line, screen px
         private const double AnchorFreeDeg = 3.0;  // a new anchor frees a drawn stretch this far to each side
+        private const double PanStep = 40.0;       // screen px an arrow key moves the view
         // grid labels: dark text on a light see-through pill, readable on any scan
         private static readonly Brush LabelBrush = new SolidColorBrush(Color.FromRgb(0x24, 0x24, 0x24));
         private static readonly Brush LabelBackground = new SolidColorBrush(Color.FromArgb(200, 255, 255, 255));
@@ -223,6 +225,8 @@ namespace AntennaReader
             this.MouseLeftButtonDown += DrawingCanvas_MouseLeftButtonDown; // left click
             this.MouseLeftButtonUp += DrawingCanvas_MouseLeftButtonUp;     // left release
             this.MouseRightButtonDown += DrawingCanvas_MouseRightButtonDown; // right click
+            this.MouseDown += DrawingCanvas_MouseDown;   // middle click
+            this.MouseUp += DrawingCanvas_MouseUp;       // middle release
             this.MouseMove += DrawingCanvas_MouseMove;   // move
             this.MouseWheel += DrawingCanvas_MouseWheel; // wheel
             this.KeyDown += DrawingCanvas_KeyDown;       // keyboard button push
@@ -241,6 +245,19 @@ namespace AntennaReader
             Point pos = this._GetPositions(p); // recalculate position based on current origin and zoom factor
             this._mousePoint = pos;
             // determine the current state
+            // 0. if panning -> the view follows the mouse; a release unseen ends the pan
+            if (this._panPoint != null)
+            {
+                if (e.MiddleButton != MouseButtonState.Pressed)
+                {
+                    this._EndPan();
+                    return;
+                }
+                this._origin += p - this._panPoint.Value;
+                this._panPoint = p;
+                this.InvalidateVisual();
+                return;
+            }
             // 0. if painting -> the stroke follows the mouse, in steps of a few screen px; a release unseen ends it without a change
             if (this._penPoints != null)
             {
@@ -339,6 +356,10 @@ namespace AntennaReader
         {
             Point p = e.GetPosition(this); // get absolute position of the mouse
             Point pos = this._GetPositions(p); // recalculate position based on current origin and zoom factor
+            if (this._panPoint != null)
+            {
+                return;
+            }
             // determine the correct operation
             // 1. if diagram is locked -> measure angle, dbValue and position; on a traced curve -> start a drag or set an anchor
             if (this._isLocked)
@@ -427,6 +448,50 @@ namespace AntennaReader
         }
         #endregion
 
+        #region Event Handler (Middle Click)
+        /// <summary>
+        /// a press of the middle button starts moving the view (locked or not); the diagram and the picture stay as they are
+        /// </summary>
+        private void DrawingCanvas_MouseDown(object sender, MouseButtonEventArgs e)
+        {
+            bool isBusy = this._penPoints != null || this._isDragging || this._isDrawing || this._isMoving || this._isResizing;
+            if (e.ChangedButton != MouseButton.Middle || isBusy)
+            {
+                return;
+            }
+            this._panPoint = e.GetPosition(this);
+            this.Cursor = Cursors.ScrollAll;
+            this.CaptureMouse();
+            e.Handled = true;
+        }
+        #endregion
+
+        #region Event Handler (Middle Release)
+        /// <summary>
+        /// a release of the middle button ends moving the view
+        /// </summary>
+        private void DrawingCanvas_MouseUp(object sender, MouseButtonEventArgs e)
+        {
+            if (e.ChangedButton == MouseButton.Middle && this._panPoint != null)
+            {
+                this._EndPan();
+                e.Handled = true;
+            }
+        }
+        #endregion
+
+        #region Helper Function (End Pan)
+        /// <summary>
+        /// stops moving the view and gives the cursor back to what is under the mouse
+        /// </summary>
+        private void _EndPan()
+        {
+            this._panPoint = null;
+            this.ReleaseMouseCapture();
+            this._SetCursorIcon(this._mousePoint);
+        }
+        #endregion
+
         #region Event Handler (Mouse Wheel)
         /// <summary>
         /// handels when mouse wheel is scrolled -> zoom in or out based on the scroll direction
@@ -464,12 +529,29 @@ namespace AntennaReader
 
         #region Event Handler (Key Down)
         /// <summary>
-        /// handles when keyboard E or Q is pressed -> rotates background image if diagram is locked
+        /// handles keys: the arrows move the view (locked or not); when the diagram is locked E or Q rotates the background image
+        /// and A or D turns the measurements by 10°
         /// </summary>
         /// <param name="sender"></param>
         /// <param name="e"></param>
         private void DrawingCanvas_KeyDown(object sender, KeyEventArgs e)
         {
+            // the arrows move the view: the picture goes the way the arrow points
+            Vector? step = e.Key switch
+            {
+                Key.Up => new Vector(0.0, -PanStep),
+                Key.Down => new Vector(0.0, PanStep),
+                Key.Left => new Vector(-PanStep, 0.0),
+                Key.Right => new Vector(PanStep, 0.0),
+                _ => null,
+            };
+            if (step != null)
+            {
+                this._origin += step.Value;
+                this.InvalidateVisual();
+                e.Handled = true;
+                return;
+            }
             // check if diagram is defined
             if (this._startPoint == null || this._endPoint == null)
             {
@@ -522,46 +604,6 @@ namespace AntennaReader
                 }
                 this.measurements = rotated;
                 this.MeasurementsChanged?.Invoke();
-                eventHandled = true;
-            }
-
-            else if (e.Key == Key.Up)
-            {
-                this._startPoint = new Point(this._startPoint.Value.X, this._startPoint.Value.Y - 10);
-                this._endPoint = new Point(this._endPoint.Value.X, this._endPoint.Value.Y - 10);
-
-                this._bgDrawY -= 10;
-
-                eventHandled = true;
-            }
-
-            else if (e.Key == Key.Right)
-            {
-                this._startPoint = new Point(this._startPoint.Value.X + 10, this._startPoint.Value.Y);
-                this._endPoint = new Point(this._endPoint.Value.X + 10, this._endPoint.Value.Y);
-
-                this._bgDrawX += 10;
-
-                eventHandled = true;
-            }
-
-            else if (e.Key == Key.Left)
-            {
-                this._startPoint = new Point(this._startPoint.Value.X - 10, this._startPoint.Value.Y);
-                this._endPoint = new Point(this._endPoint.Value.X - 10, this._endPoint.Value.Y);
-
-                this._bgDrawX -= 10;
-
-                eventHandled = true;
-            }
-
-            else if (e.Key == Key.Down)
-            {
-                this._startPoint = new Point(this._startPoint.Value.X, this._startPoint.Value.Y + 10);
-                this._endPoint = new Point(this._endPoint.Value.X, this._endPoint.Value.Y + 10);
-
-                this._bgDrawY += 10;
-
                 eventHandled = true;
             }
 

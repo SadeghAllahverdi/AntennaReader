@@ -93,7 +93,7 @@ You can also open `AntennaReader.sln` in Visual Studio and run the `AntennaReade
 | `Ctrl+Y` | Redo |
 | `Q` / `E` | Rotate background image counter-clockwise / clockwise while locked |
 | `A` / `D` | Rotate measurements counter-clockwise / clockwise while locked |
-| Arrow keys | Nudge locked diagram/background position |
+| Arrow keys / middle mouse drag | Move the view (locked or not) |
 
 ## Data Locations
 

@@ -913,17 +913,17 @@ namespace AntennaReader
 
         #region Helper Function -> Show Lock State
         /// <summary>
-        /// the Apply button and menu item as Apply (unlocked) or Edit (locked); Apply needs the ring numbers and the curve when a grid
+        /// the Apply button and menu item as Apply (unlocked) or Unlock (locked, a lock, so it does not look like the pen); Apply needs the ring numbers and the curve when a grid
         /// was detected. while unlocked the canvas marks the two rings whose numbers are asked
         /// </summary>
         private void ShowLockState()
         {
             bool locked = drawingCanvas.IsLocked;
-            ApplyIcon.Data = (Geometry)FindResource(locked ? "IconEdit" : "IconApply");
+            ApplyIcon.Data = (Geometry)FindResource(locked ? "IconLock" : "IconApply");
             ApplyButton.ToolTip = locked
-                ? "Edit (Ctrl + L): unlock the diagram to move or resize it"
+                ? "Locked (Ctrl + L): click to unlock the diagram and move or resize it"
                 : "Apply (Ctrl + L): lock the diagram and trace the curve";
-            ApplyMenuItem.Header = locked ? "Edit Diagram (Ctrl + L)" : "Apply (Ctrl + L)";
+            ApplyMenuItem.Header = locked ? "Unlock Diagram (Ctrl + L)" : "Apply (Ctrl + L)";
             ApplyButton.IsEnabled = locked || !scalePanel.IsOpen || scalePanel.IsReady;
             drawingCanvas.ScaleGrid = (scalePanel.IsOpen && !locked) ? scalePanel.CurrentGrid : null;
             drawingCanvas.InvalidateVisual();
