@@ -158,6 +158,7 @@ AntennaReader/
     CanvasImageService.cs     # the canvas's picture for the services
     TraceDebugService.cs      # debug pictures of every stage of a trace
     AppSettingsService.cs     # app-wide settings file
+  AppIcon.ico             # Icon of the exe, the taskbar and every window
   DrawingCanvas.cs        # Main interactive diagram canvas
   Interpolator.cs         # 360-degree interpolation modes
   MainWindow.xaml(.cs)    # Main application window and commands

@@ -6,7 +6,7 @@
         xmlns:local="clr-namespace:AntennaReader"
         mc:Ignorable="d"
         Style="{StaticResource AppWindow}"
-        Title="PlotLeser"
+        Title="Antenna Reader"
         Height="900" Width="1540" MinHeight="600" MinWidth="1240"
         WindowStartupLocation="CenterScreen"
         AllowDrop="True" Drop="MainWindow_Drop" Closing="MainWindow_Closing">
