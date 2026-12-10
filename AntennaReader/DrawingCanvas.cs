@@ -133,6 +133,14 @@ namespace AntennaReader
         public IReadOnlyList<(double AzimuthDeg, double RadiusPx)> Anchors { get; private set; } = new List<(double AzimuthDeg, double RadiusPx)>(); // replaced, never changed
         public IReadOnlyList<(double AzimuthDeg, double RadiusPx)> AutoTips { get; private set; } = new List<(double AzimuthDeg, double RadiusPx)>(); // null tips the tracer pinned by itself; replaced with the anchors
         public IReadOnlyList<double> RejectedTipsDeg { get; private set; } = new List<double>(); // azimuths of tips the user removed or moved; replaced with the anchors
+        public IReadOnlyDictionary<int, double> DrawnRadii { get; private set; } = new Dictionary<int, double>(); // what the user drew with the pen: 0.1 deg column -> radius every later trace keeps; replaced with the anchors
+        private bool _isPenMode = false;
+        public bool IsPenMode // a press on the plot draws a pen line instead of dragging
+        {
+            get => this._isPenMode;
+            set { this._isPenMode = value; this.InvalidateVisual(); }
+        }
+        private List<Point>? _penPoints = null;   // the line being drawn; null -> none
         private TraceCheck? _check = null;
         public TraceCheck? Check // doubtful places of the traced curve; null -> no traced curve
         {
@@ -147,7 +155,9 @@ namespace AntennaReader
             }
         }
         public event Action? CheckChanged; // a new trace, an undo or other values replaced the check
-        public event Action<IReadOnlyList<(double AzimuthDeg, double RadiusPx)>, IReadOnlyList<double>>? CurveEdited; // the user changed the traced curve: new anchors, new rejected tips
+        public event Action? MeasurementsChanged; // dB values were added, replaced, turned or deleted
+        // the user changed the traced curve: the anchors and rejected tips now, the drawn stretches to keep, and the line just drawn (null after a drag)
+        public event Action<IReadOnlyList<(double AzimuthDeg, double RadiusPx)>, IReadOnlyList<double>, IReadOnlyDictionary<int, double>, IReadOnlyList<(double AzimuthDeg, double RadiusPx)>?>? CurveEdited;
         private bool _CanEditCurve
         {
             get
@@ -195,6 +205,8 @@ namespace AntennaReader
         private const double DragDistance = 3.0;   // a shorter drag is a click and changes nothing
         private const double ShowDistance = 60.0;  // rings this close to the mouse are drawn
         private const double RingRadius = 5.0;     // radius of the drawn anchors and tips
+        private const double PenWidth = 6.0;       // width of the pen's line, screen px
+        private const double AnchorFreeDeg = 3.0;  // a new anchor frees a drawn stretch this far to each side
         // grid labels: dark text on a light see-through pill, readable on any scan
         private static readonly Brush LabelBrush = new SolidColorBrush(Color.FromRgb(0x24, 0x24, 0x24));
         private static readonly Brush LabelBackground = new SolidColorBrush(Color.FromArgb(200, 255, 255, 255));
@@ -229,6 +241,20 @@ namespace AntennaReader
             Point pos = this._GetPositions(p); // recalculate position based on current origin and zoom factor
             this._mousePoint = pos;
             // determine the current state
+            // 0. if painting -> the stroke follows the mouse, in steps of a few screen px; a release unseen ends it without a change
+            if (this._penPoints != null)
+            {
+                if (e.LeftButton != MouseButtonState.Pressed)
+                {
+                    this._penPoints = null;
+                }
+                else if ((pos - this._penPoints[^1]).Length * this._zoomFactor >= 3.0)
+                {
+                    this._penPoints.Add(pos);
+                }
+                this.InvalidateVisual();
+                return;
+            }
             // 1. if drag -> the ring follows the mouse; a button released unseen (such as after alt + tab) ends the drag without a change
             if (this._isDragging)
             {
@@ -272,6 +298,12 @@ namespace AntennaReader
         /// <param name="e"></param>
         private void DrawingCanvas_MouseLeftButtonUp(object sender, MouseButtonEventArgs e)
         {
+            // check if a stroke was painted
+            if (this._penPoints != null)
+            {
+                this._EndPen();
+                return;
+            }
             // check if a ring of the traced curve was dragged
             if (this._isDragging)
             {
@@ -311,6 +343,12 @@ namespace AntennaReader
             // 1. if diagram is locked -> measure angle, dbValue and position; on a traced curve -> start a drag or set an anchor
             if (this._isLocked)
             {
+                if (this._CanEditCurve && this._isPenMode)
+                {
+                    this._penPoints = new List<Point> { pos };
+                    this.CaptureMouse();
+                    return;
+                }
                 if (this._CanEditCurve)
                 {
                     this._StartDrag(pos);
@@ -326,6 +364,7 @@ namespace AntennaReader
                     Point point = result.Value.point;
                     this.measurements[angle] = (dbValue, point);
                     this._UpdateMeasurements();
+                    this.MeasurementsChanged?.Invoke();
                     this.InvalidateVisual();
                     return;
                 }
@@ -468,6 +507,7 @@ namespace AntennaReader
                     rotated[newAngle] = (kvp.Value.Item1, new Point(0, 0));
                 }
                 this.measurements = rotated;
+                this.MeasurementsChanged?.Invoke();
                 eventHandled = true;
             }
 
@@ -481,6 +521,7 @@ namespace AntennaReader
                     rotated[newAngle] = (kvp.Value.Item1, new Point(0, 0));
                 }
                 this.measurements = rotated;
+                this.MeasurementsChanged?.Invoke();
                 eventHandled = true;
             }
 
@@ -656,6 +697,9 @@ namespace AntennaReader
                 }
             }
 
+            // draw the pen's line under the curve
+            this._DrawPenLine(dc);
+
             // draw interpolated curve from dense 0-359 dictionary
             Pen curvePen = this._ScreenPen(Brushes.Orange, 1.5);
             List<Point> curvePoints = this._CurvePoints();
@@ -818,6 +862,7 @@ namespace AntennaReader
                 this.Anchors,
                 this.AutoTips,
                 this.RejectedTipsDeg,
+                this.DrawnRadii,
                 this.Check,
                 this._isLocked,
                 this.Setting
@@ -837,10 +882,12 @@ namespace AntennaReader
             this.Anchors = new List<(double AzimuthDeg, double RadiusPx)>(state.Anchors);
             this.AutoTips = new List<(double AzimuthDeg, double RadiusPx)>(state.AutoTips);
             this.RejectedTipsDeg = new List<double>(state.RejectedTipsDeg);
+            this.DrawnRadii = new Dictionary<int, double>(state.DrawnRadii);
             this.Check = state.Check;
             this._isLocked = state.IsLocked;
             this.Setting = state.Setting.Clone();
             this._UpdateMeasurements();
+            this.MeasurementsChanged?.Invoke();
         }
         #endregion
 
@@ -990,7 +1037,7 @@ namespace AntennaReader
             if (this._isLocked)
             {
                 bool canGrab = this._CanEditCurve && (this._RingAt(pos) != null || this._IsOnCurve(pos));
-                this.Cursor = canGrab ? Cursors.Hand : Cursors.Arrow;
+                this.Cursor = (this._CanEditCurve && this._isPenMode) ? Cursors.Pen : canGrab ? Cursors.Hand : Cursors.Arrow;
                 return;
             }
             // if mouse if near an edge -> set resize cursor
@@ -1073,6 +1120,7 @@ namespace AntennaReader
             this.Anchors = new List<(double AzimuthDeg, double RadiusPx)>();
             this.AutoTips = new List<(double AzimuthDeg, double RadiusPx)>();
             this.RejectedTipsDeg = new List<double>();
+            this.DrawnRadii = new Dictionary<int, double>();
             this.Check = null;
             InvalidateVisual();
         }
@@ -1096,10 +1144,11 @@ namespace AntennaReader
         #region Helper Function (Set Traced Curve)
         /// <summary>
         /// the 360 traced dB values, the anchors the tracer enforced, the tips it pinned by itself, the tips it was told to leave out, the
-        /// doubtful places and its cost map for the next anchor, as one undo state
+        /// doubtful places, its cost map for the next anchor and what the user drew with the pen, as one undo state
         /// </summary>
         public void SetTracedCurve(Dictionary<int, double> angleDb, IReadOnlyList<(double AzimuthDeg, double RadiusPx)> anchors,
-                                   IReadOnlyList<(double AzimuthDeg, double RadiusPx)> autoTips, IReadOnlyList<double> rejectedTipsDeg, TraceCheck check, TracePreparation preparation)
+                                   IReadOnlyList<(double AzimuthDeg, double RadiusPx)> autoTips, IReadOnlyList<double> rejectedTipsDeg, TraceCheck check, TracePreparation preparation,
+                                   IReadOnlyDictionary<int, double>? drawnRadii = null)
         {
             // 1. values first: SetMeasurements saves the undo state with the previous anchors and tips
             this.SetMeasurements(angleDb);
@@ -1107,6 +1156,7 @@ namespace AntennaReader
             this.Anchors = new List<(double AzimuthDeg, double RadiusPx)>(anchors);
             this.AutoTips = new List<(double AzimuthDeg, double RadiusPx)>(autoTips);
             this.RejectedTipsDeg = new List<double>(rejectedTipsDeg);
+            this.DrawnRadii = (drawnRadii != null) ? new Dictionary<int, double>(drawnRadii) : new Dictionary<int, double>();
             this.Check = check;
             this.CurvePreparation = preparation;
         }
@@ -1154,21 +1204,105 @@ namespace AntennaReader
         #region Helper Function (Edit Curve)
         /// <summary>
         /// the anchors and rejected tips without the removed ring and with an anchor at the added point; MainWindow traces again with them.
-        /// a removed tip is rejected, else the tracer would pin it again
+        /// a removed tip is rejected, else the tracer would pin it again. the newest edit wins: a stretch drawn with the pen gives way
+        /// round a new anchor, else the anchor would move only its own degree
         /// </summary>
         private void _EditCurve((double AzimuthDeg, double RadiusPx)? removed, Point? added)
         {
             List<(double AzimuthDeg, double RadiusPx)> anchors = this.Anchors.ToList();
             List<double> rejectedTipsDeg = this.RejectedTipsDeg.ToList();
+            IReadOnlyDictionary<int, double> drawnRadii = this.DrawnRadii;
             if (removed != null && !anchors.Remove(removed.Value) && this.AutoTips.Contains(removed.Value))
             {
                 rejectedTipsDeg.Add(removed.Value.AzimuthDeg);
             }
             if (added != null)
             {
-                anchors.Add(this.CurveCalibration()!.ToPlotPolar(added.Value.X - this._bgDrawX, added.Value.Y - this._bgDrawY));
+                // on the nearest whole degree: the values are kept per degree, an anchor between two would not show in them
+                (double azimuthDeg, double radiusPx) = this.CurveCalibration()!.ToPlotPolar(added.Value.X - this._bgDrawX, added.Value.Y - this._bgDrawY);
+                anchors.Add((Math.Round(azimuthDeg) % 360.0, radiusPx));
+                int anchorColumn = CurveTracerService.Column(azimuthDeg);
+                int freeColumns = (int)(AnchorFreeDeg * CurveTracerService.ColumnCount / 360.0);
+                drawnRadii = this.DrawnRadii
+                    .Where(drawn => Math.Abs(((drawn.Key - anchorColumn) % CurveTracerService.ColumnCount + 3 * CurveTracerService.ColumnCount / 2) % CurveTracerService.ColumnCount - CurveTracerService.ColumnCount / 2) > freeColumns)
+                    .ToDictionary(drawn => drawn.Key, drawn => drawn.Value);
             }
-            this.CurveEdited?.Invoke(anchors, rejectedTipsDeg);
+            this.CurveEdited?.Invoke(anchors, rejectedTipsDeg, drawnRadii, null);
+        }
+        #endregion
+
+        #region Helper Function (End Pen)
+        /// <summary>
+        /// the line just drawn, without the hand's wobble and in the plot's frame, goes to MainWindow, which traces along it. what is
+        /// traced under it is then kept (DrawnRadii) and the line itself forgotten. the newest edit wins: an anchor the line passes
+        /// would pin the curve to where it was, so it goes
+        /// </summary>
+        private void _EndPen()
+        {
+            GridCalibration calibration = this.CurveCalibration()!;
+            List<(double AzimuthDeg, double RadiusPx)> line = _WithoutWobble(this._penPoints!)
+                .Select(point => calibration.ToPlotPolar(point.X - this._bgDrawX, point.Y - this._bgDrawY))
+                .ToList();
+            this._penPoints = null;
+            this.ReleaseMouseCapture();
+            this.InvalidateVisual();
+            Dictionary<int, double> lineColumns = CurveTracerService.LineColumns(line);
+            List<(double AzimuthDeg, double RadiusPx)> anchors = this.Anchors.Where(anchor => !lineColumns.ContainsKey(CurveTracerService.Column(anchor.AzimuthDeg))).ToList();
+            this.CurveEdited?.Invoke(anchors, this.RejectedTipsDeg, this.DrawnRadii, line);
+        }
+        #endregion
+
+        #region Helper Function (Without Wobble)
+        /// <summary>
+        /// the drawn points without the hand's wobble: every point becomes the mean of itself and up to two neighbours on each side,
+        /// fewer near the ends, so the ends stay where they are
+        /// </summary>
+        private static List<Point> _WithoutWobble(List<Point> points)
+        {
+            const int Reach = 2;
+
+            List<Point> smooth = new List<Point>();
+            for (int i = 0; i < points.Count; i++)
+            {
+                int reach = Math.Min(Reach, Math.Min(i, points.Count - 1 - i));
+                double x = 0.0;
+                double y = 0.0;
+                for (int j = i - reach; j <= i + reach; j++)
+                {
+                    x += points[j].X;
+                    y += points[j].Y;
+                }
+                smooth.Add(new Point(x / (2 * reach + 1), y / (2 * reach + 1)));
+            }
+            return smooth;
+        }
+        #endregion
+
+        #region Helper Function (Draw Pen Line)
+        /// <summary>
+        /// the line being drawn with the pen, as a see-through highlighter; once it is traced it is gone and the curve is what stays
+        /// </summary>
+        private void _DrawPenLine(DrawingContext dc)
+        {
+            if (this._penPoints == null)
+            {
+                return;
+            }
+            Pen pen = new Pen(new SolidColorBrush(Color.FromArgb(90, 255, 214, 0)), PenWidth / this._zoomFactor)
+            {
+                StartLineCap = PenLineCap.Round,
+                EndLineCap = PenLineCap.Round,
+                LineJoin = PenLineJoin.Round,
+            };
+            StreamGeometry line = new StreamGeometry();
+            using (StreamGeometryContext context = line.Open())
+            {
+                context.BeginFigure(this._penPoints[0], false, false);
+                // a click without a move is a dot: a line of almost no length, drawn with round caps
+                List<Point> rest = (this._penPoints.Count > 1) ? this._penPoints.Skip(1).ToList() : new List<Point> { this._penPoints[0] + new Vector(0.01, 0) };
+                context.PolyLineTo(rest, true, true);
+            }
+            dc.DrawGeometry(null, pen, line);
         }
         #endregion
 
@@ -1486,6 +1620,7 @@ namespace AntennaReader
             this._moveEndPoint = null;
             this.measurements.Clear();
             this._interpolatedMeasurements.Clear(); // else the old curve is drawn again on the next ellipse
+            this.MeasurementsChanged?.Invoke();
             this._resizeDirection = "";
             // the detected grid belonged to the deleted ellipse -> a hand-drawn one uses the old extraction
             this._detectedRingsDb.Clear();
@@ -1524,9 +1659,11 @@ namespace AntennaReader
             // reset measurements and anchors
             this.measurements.Clear();
             this._interpolatedMeasurements.Clear();
+            this.MeasurementsChanged?.Invoke();
             this.Anchors = new List<(double AzimuthDeg, double RadiusPx)>();
             this.AutoTips = new List<(double AzimuthDeg, double RadiusPx)>();
             this.RejectedTipsDeg = new List<double>();
+            this.DrawnRadii = new Dictionary<int, double>();
             this.Check = null;
             // update visuals
             InvalidateVisual();
@@ -1620,6 +1757,7 @@ namespace AntennaReader
             this.measurements = newMeasurements;
             this.Check = null; // belonged to the old values
             this._UpdateMeasurements();
+            this.MeasurementsChanged?.Invoke();
             this.InvalidateVisual();
             return true;
         }

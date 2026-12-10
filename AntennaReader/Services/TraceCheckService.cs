@@ -26,7 +26,8 @@ namespace AntennaReader.Services
 
         #region Helper Function (Check Trace)
         /// <summary>
-        /// doubtful sectors and blockers of a trace on its preparation (port of checks.audit_trace)
+        /// doubtful sectors and blockers of a trace on its preparation (port of checks.audit_trace). a degree the user drew with the
+        /// pen is not doubtful: there the user has said where the curve goes
         /// </summary>
         public static TraceCheck CheckTrace(TracePreparation preparation, TraceResult trace)
         {
@@ -70,7 +71,9 @@ namespace AntennaReader.Services
                 (ringLock, "the curve runs along a grid ring although its ink is elsewhere: drag it onto the ink"),
                 (nullTip, "a null: check that the curve reaches its tip"),
             };
-            bool[] flagged = Enumerable.Range(0, 360).Select(degree => reasons.Any(reason => reason.Degrees[degree])).ToArray();
+            bool[] flagged = Enumerable.Range(0, 360)
+                .Select(degree => !trace.DrawnRadii.ContainsKey(degree * PerDegree) && reasons.Any(reason => reason.Degrees[degree]))
+                .ToArray();
             foreach ((int from, int length) in CircularRuns(flagged))
             {
                 IEnumerable<int> degrees = Enumerable.Range(from, length).Select(degree => degree % 360);

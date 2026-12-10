@@ -86,10 +86,20 @@ namespace AntennaReader.Services
         /// (port of trace.trace_curve without checks). the circle is cut at the anchor columns into spans, each solved on its own from
         /// anchor row to anchor row with the tip pins decided inside it, so a new anchor changes only the span between its neighbours.
         /// no anchor -> one closed span through the seed row at 0 deg; one anchor -> one closed span through it. a tip candidate
-        /// within 0.5 deg of a rejected azimuth is not pinned
+        /// within 0.5 deg of a rejected azimuth is not pinned. penLine, the line the user just drew, draws the path to it,
+        /// onto the curve ink where that lies next to the line; what is traced under it is kept from then on (DrawnRadii of the result).
+        /// drawnRadii, the stretches kept from earlier lines, come back exactly
         /// </summary>
-        public static TraceResult TraceCurve(TracePreparation preparation, IReadOnlyList<(double AzimuthDeg, double RadiusPx)> anchors, IReadOnlyList<double>? rejectedTipsDeg = null)
+        public static TraceResult TraceCurve(TracePreparation preparation, IReadOnlyList<(double AzimuthDeg, double RadiusPx)> anchors, IReadOnlyList<double>? rejectedTipsDeg = null,
+                                             IReadOnlyDictionary<int, double>? drawnRadii = null, IReadOnlyList<(double AzimuthDeg, double RadiusPx)>? penLine = null)
         {
+            double[] inkCost = preparation.Cost; // without the pen's pull: the sub-pixel radii look for the curve ink in it
+            IReadOnlyDictionary<int, double> keptRadii = drawnRadii ?? new Dictionary<int, double>();
+            Dictionary<int, double> lineRadii = LineColumns(penLine ?? Array.Empty<(double AzimuthDeg, double RadiusPx)>());
+            if (keptRadii.Count > 0 || lineRadii.Count > 0)
+            {
+                preparation = preparation.WithCost(DrawnCost(preparation, keptRadii, lineRadii));
+            }
             int k = preparation.UpscaleFactor;
             int rows = preparation.Rows;
             TraceResult result = new TraceResult { UpscaleFactor = k };
@@ -102,7 +112,7 @@ namespace AntennaReader.Services
             SortedDictionary<int, (int Row, double Radius)> pins = new SortedDictionary<int, (int Row, double Radius)>();
             foreach ((double azimuthDeg, double radiusPx) in anchors)
             {
-                int column = (int)((Math.Round(azimuthDeg * ColumnCount / 360.0) % ColumnCount + ColumnCount) % ColumnCount);
+                int column = Column(azimuthDeg);
                 int row = (int)Math.Round(radiusPx * k);
                 double radius = radiusPx;
                 if (row < preparation.LowestRow || row > rows - 1)
@@ -152,7 +162,7 @@ namespace AntennaReader.Services
             }
 
             // 4. sub-pixel radius per column, working px -> original px; an anchor column is the anchor radius
-            double[] radii = Refine(preparation.Cost, rows, entryRows, exitRows, preparation.StrokeWidth);
+            double[] radii = Refine(inkCost, rows, entryRows, exitRows, preparation.StrokeWidth);
             for (int j = 0; j < ColumnCount; j++)
             {
                 result.RadiiDense[j] = radii[j] / k;
@@ -187,7 +197,7 @@ namespace AntennaReader.Services
                 int column = degree * perDegree;
                 result.RadiiPerDegree[degree] = pins.TryGetValue(column, out (int Row, double Radius) pin)
                     ? pin.Radius
-                    : RadiusAtColumn(preparation.Cost, rows, entryRows, exitRows, radii, column) / k;
+                    : RadiusAtColumn(inkCost, rows, entryRows, exitRows, radii, column) / k;
             }
 
             // 7. tip candidates that a user anchor replaced (on the same or the next column), by azimuth
@@ -199,7 +209,103 @@ namespace AntennaReader.Services
                 }
             }
             result.Tips = result.Tips.OrderBy(tip => tip.AzimuthDeg).ToList();
+
+            // 8. what the user drew: the curve under the new line is kept from now on; a stretch kept from before is that curve exactly,
+            //    except where the new line or an anchor replaced it
+            foreach (int column in lineRadii.Keys)
+            {
+                result.DrawnRadii[column] = (column % perDegree == 0) ? result.RadiiPerDegree[column / perDegree] : result.RadiiDense[column];
+            }
+            foreach (KeyValuePair<int, double> kept in keptRadii)
+            {
+                if (lineRadii.ContainsKey(kept.Key) || pins.ContainsKey(kept.Key)) continue;
+                result.DrawnRadii[kept.Key] = kept.Value;
+                result.RadiiDense[kept.Key] = kept.Value;
+                if (kept.Key % perDegree == 0)
+                {
+                    result.RadiiPerDegree[kept.Key / perDegree] = kept.Value;
+                }
+            }
             return result;
+        }
+        #endregion
+
+        #region Helper Function (Column)
+        /// <summary>
+        /// the 0.1 deg column of an azimuth
+        /// </summary>
+        internal static int Column(double azimuthDeg)
+        {
+            return (int)((Math.Round(azimuthDeg * ColumnCount / 360.0) % ColumnCount + ColumnCount) % ColumnCount);
+        }
+        #endregion
+
+        #region Helper Function (Drawn Cost)
+        /// <summary>
+        /// a copy of the cost map that draws the path to what the user drew with the pen. the line just drawn pulls with a snap distance
+        /// of SnapStrokeWidths stroke widths, so curve ink nearer than that wins over the bare line and the path snaps to it; a stretch
+        /// kept from an earlier line pulls to within a pixel, so the path comes back to it
+        /// </summary>
+        private static double[] DrawnCost(TracePreparation preparation, IReadOnlyDictionary<int, double> keptRadii, Dictionary<int, double> lineRadii)
+        {
+            const double SnapStrokeWidths = 2.0;
+            const double KeptSnap = 1.0; // working px
+
+            double[] cost = (double[])preparation.Cost.Clone();
+            foreach (KeyValuePair<int, double> kept in keptRadii)
+            {
+                if (!lineRadii.ContainsKey(kept.Key))
+                {
+                    AddPull(cost, preparation, kept.Key, kept.Value, KeptSnap);
+                }
+            }
+            foreach (KeyValuePair<int, double> line in lineRadii)
+            {
+                AddPull(cost, preparation, line.Key, line.Value, SnapStrokeWidths * preparation.StrokeWidth);
+            }
+            return cost;
+        }
+        #endregion
+
+        #region Helper Function (Add Pull)
+        /// <summary>
+        /// in one column every row costs more the further it is from the radius, as much as paper at the snap distance (working px)
+        /// </summary>
+        private static void AddPull(double[] cost, TracePreparation preparation, int column, double radiusPx, double snap)
+        {
+            int start = column * preparation.Rows;
+            double lineRow = radiusPx * preparation.UpscaleFactor;
+            for (int row = 0; row < preparation.Rows; row++)
+            {
+                double away = (row - lineRow) / snap;
+                cost[start + row] += CostPaper * away * away;
+            }
+        }
+        #endregion
+
+        #region Helper Function (Line Columns)
+        /// <summary>
+        /// the radius (original px) of a drawn line in every 0.1 deg column it passes, straight from point to point (the azimuth taken
+        /// the short way across 0 deg); where the line passes a column more than once, back and forth, the mean
+        /// </summary>
+        internal static Dictionary<int, double> LineColumns(IReadOnlyList<(double AzimuthDeg, double RadiusPx)> points)
+        {
+            // 1. every column on the way from point to point, with the radius there
+            List<(int Column, double RadiusPx)> passed = new List<(int Column, double RadiusPx)>();
+            for (int i = 0; i < points.Count; i++)
+            {
+                (double azimuthFrom, double radiusFrom) = points[Math.Max(i - 1, 0)];
+                double turnDeg = ((points[i].AzimuthDeg - azimuthFrom) % 360.0 + 540.0) % 360.0 - 180.0;
+                int turnColumns = (int)Math.Round(turnDeg * ColumnCount / 360.0);
+                for (int step = Math.Min(1, Math.Abs(turnColumns)); step <= Math.Abs(turnColumns); step++)
+                {
+                    double t = (turnColumns == 0) ? 1.0 : (double)step / Math.Abs(turnColumns);
+                    passed.Add((Column(azimuthFrom + t * turnDeg), radiusFrom + t * (points[i].RadiusPx - radiusFrom)));
+                }
+            }
+
+            // 2. one radius per column
+            return passed.GroupBy(pass => pass.Column).ToDictionary(group => group.Key, group => group.Average(pass => pass.RadiusPx));
         }
         #endregion
 

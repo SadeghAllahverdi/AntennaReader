@@ -25,6 +25,7 @@ namespace AntennaReader.Models
         public int UpscaleFactor { get; set; } = 1;                    // k > 1: traced on a k times enlarged copy
         public List<(double AzimuthDeg, double RadiusPx)> Anchors { get; set; } = new List<(double AzimuthDeg, double RadiusPx)>(); // enforced: on the 0.1 deg column, radius clamped to the traced range
         public List<(double AzimuthDeg, double RadiusPx, TipSource Source)> Tips { get; set; } = new List<(double AzimuthDeg, double RadiusPx, TipSource Source)>(); // pinned tips, by azimuth
+        public Dictionary<int, double> DrawnRadii { get; set; } = new Dictionary<int, double>(); // 0.1 deg column -> radius of what the user drew with the pen: the next trace keeps it
         public List<string> Warnings { get; set; } = new List<string>();
         #endregion
     }

@@ -20,6 +20,7 @@ namespace AntennaReader
         public List<(double AzimuthDeg, double RadiusPx)> Anchors { get; set; } // anchors of the traced curve
         public List<(double AzimuthDeg, double RadiusPx)> AutoTips { get; set; } // null tips the tracer pinned by itself
         public List<double> RejectedTipsDeg { get; set; } // azimuths of null tips the user removed or moved
+        public Dictionary<int, double> DrawnRadii { get; set; } // what the user drew with the pen: 0.1 deg column -> radius the curve keeps
         public TraceCheck? Check { get; set; } // doubtful places of the traced curve, never changed
         public bool IsLocked { get; set; }
         public DrawingCanvasSetting Setting { get; set; }
@@ -37,6 +38,7 @@ namespace AntennaReader
             this.Anchors = new List<(double AzimuthDeg, double RadiusPx)>();
             this.AutoTips = new List<(double AzimuthDeg, double RadiusPx)>();
             this.RejectedTipsDeg = new List<double>();
+            this.DrawnRadii = new Dictionary<int, double>();
             this.IsLocked = false;
             this.Setting = new DrawingCanvasSetting();
         }
@@ -47,7 +49,7 @@ namespace AntennaReader
         /// Constructor with measurements, anchors, tips and settings as copy, used for undo/redo and saving/loading
         /// </summary>
         public DiagramState(Point? startPoint, Point? endPoint, Dictionary<int, (double, Point)> measurements, IReadOnlyList<(double AzimuthDeg, double RadiusPx)> anchors,
-                            IReadOnlyList<(double AzimuthDeg, double RadiusPx)> autoTips, IReadOnlyList<double> rejectedTipsDeg, TraceCheck? check, bool isLocked, DrawingCanvasSetting setting)
+                            IReadOnlyList<(double AzimuthDeg, double RadiusPx)> autoTips, IReadOnlyList<double> rejectedTipsDeg, IReadOnlyDictionary<int, double> drawnRadii, TraceCheck? check, bool isLocked, DrawingCanvasSetting setting)
         {
             this.StartPoint = startPoint;
             this.EndPoint = endPoint;
@@ -55,6 +57,7 @@ namespace AntennaReader
             this.Anchors = new List<(double AzimuthDeg, double RadiusPx)>(anchors);
             this.AutoTips = new List<(double AzimuthDeg, double RadiusPx)>(autoTips);
             this.RejectedTipsDeg = new List<double>(rejectedTipsDeg);
+            this.DrawnRadii = new Dictionary<int, double>(drawnRadii);
             this.Check = check;
             this.IsLocked = isLocked;
             this.Setting = setting.Clone();

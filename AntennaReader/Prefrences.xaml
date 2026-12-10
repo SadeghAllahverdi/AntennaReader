@@ -54,12 +54,6 @@
                     <GridViewColumn Header="Upper" Width="60" DisplayMemberBinding="{Binding upperBound}" />
                     <GridViewColumn Header="Step" Width="50" DisplayMemberBinding="{Binding ContourStep}" />
 
-                    <GridViewColumn Header="Sat Thresh" Width="80" DisplayMemberBinding="{Binding ImageSaturationThreshold}" />
-                    <GridViewColumn Header="Dark Thresh" Width="80" DisplayMemberBinding="{Binding ImageDarkThreshold}" />
-                    <GridViewColumn Header="Harmonics" Width="80" DisplayMemberBinding="{Binding FourierHarmonics}" />
-                    <GridViewColumn Header="DP Eps" Width="60" DisplayMemberBinding="{Binding DpEpsilon}" />
-                    <GridViewColumn Header="DP Sync" Width="70" DisplayMemberBinding="{Binding DpSyncInterval}" />
-
                     <GridViewColumn Header="Modified" Width="130">
                         <GridViewColumn.CellTemplate>
                             <DataTemplate>

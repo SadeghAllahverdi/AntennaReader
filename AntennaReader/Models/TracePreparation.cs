@@ -22,5 +22,17 @@ namespace AntennaReader.Models
         public int LowestRow { get; set; }           // innermost row the path and the anchors may use
         public List<(int Column, double AzimuthDeg, double Row)> TipCandidates { get; set; } = new List<(int Column, double AzimuthDeg, double Row)>(); // stroke dead ends pointing along a radius, longest first; Row in working px
         #endregion
+
+        #region Helper Function (With Cost)
+        /// <summary>
+        /// the same preparation with another cost map, such as one the painted strokes changed; the kept one stays as it is
+        /// </summary>
+        public TracePreparation WithCost(double[] cost)
+        {
+            TracePreparation copy = (TracePreparation)this.MemberwiseClone();
+            copy.Cost = cost;
+            return copy;
+        }
+        #endregion
     }
 }

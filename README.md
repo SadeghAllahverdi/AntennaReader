@@ -14,16 +14,15 @@ AntennaReader is a Windows WPF application for digitizing antenna diagram images
 - Load antenna diagram images in PNG, JPG, or JPEG format.
 - Draw, move, resize, lock, rotate, and zoom a diagram overlay.
 - Manually measure antenna values by clicking points on the locked diagram.
-- Automatically extract curves with two algorithms:
-  - Dynamic Programming / shortest-path style extraction.
-  - Fourier-based smooth curve fitting.
-- Generate debug images for the image-processing pipeline and curve detection output.
+- Detect the polar grid automatically (centre, rings, spokes) and trace the curve along the cheapest path on a cost map.
+- Correct the trace by dragging points or by drawing with the pen.
+- Mark doubtful stretches of a trace before it is saved.
 - Interpolate measured points across the full 360 degrees.
 - Choose interpolation mode: Monotone, Linear, Catmull-Rom, or Lagrange.
 - Save antenna diagrams, metadata, raw measurements, and interpolated measurements to SQLite.
 - Browse, search, edit, delete, and import saved diagrams.
 - Export selected diagrams to CSV or PAT files.
-- Tune diagram scale, dB range, export precision, and algorithm parameters.
+- Set diagram scale, dB range, and export precision.
 - Save and manage named diagram preferences.
 - Export ML label JSON files for diagram center/radius training data.
 
@@ -65,14 +64,12 @@ You can also open `AntennaReader.sln` in Visual Studio and run the `AntennaReade
 
 ## Basic Workflow
 
-1. Open an image with `File > Open Image` or `Ctrl+O`.
-2. Draw a rectangle around the antenna diagram.
-3. Move or resize the overlay until the ellipse matches the diagram.
-4. Lock the diagram with `Ctrl+L`.
-5. Add measurements manually by clicking on the locked diagram, or run automatic extraction:
-   - `Ctrl+H` for the dynamic-programming extraction.
-   - `Ctrl+J` for the Fourier extraction.
-6. Adjust interpolation or diagram settings if needed.
+1. Open one or more pictures with `Ctrl+O` or by dropping them on the window. Each one gets a card in the tray.
+2. The grid is detected and the ellipse is put on the outermost ring. Move or resize the ellipse if it is off.
+3. Type the dB values of the two marked rings and pick the curve.
+4. Apply with `Ctrl+L`: the diagram is locked and the curve is traced.
+5. Correct the trace where needed: drag a point, or switch on the pen and draw where the curve goes. The curve follows the drawn line and stays that way; draw again to change it.
+6. If no grid is found, draw the ellipse by hand, lock it, and click the points on the curve.
 7. Save the diagram to the database with `Ctrl+Shift+S`.
 8. Open the database browser with `Ctrl+Shift+O` to search, import, edit, delete, or export diagrams.
 
@@ -84,10 +81,8 @@ You can also open `AntennaReader.sln` in Visual Studio and run the `AntennaReade
 | `Ctrl+D` | Delete background image |
 | `Ctrl+L` | Lock/unlock diagram |
 | `Ctrl+F` | Toggle scale mode |
-| `Ctrl+H` | Auto extract curve with dynamic programming |
-| `Ctrl+Alt+H` | Dynamic-programming extraction with debug output |
-| `Ctrl+J` | Auto extract curve with Fourier fitting |
-| `Ctrl+Alt+J` | Fourier extraction with debug output |
+| `Ctrl+H` | Trace the curve again |
+| `Ctrl+Alt+H` | Trace again and write a debug picture |
 | `Ctrl+M` | Open diagram settings |
 | `Ctrl+Shift+M` | Manage saved preferences |
 | `Ctrl+Shift+S` | Save current diagram to database |
@@ -122,17 +117,12 @@ Database migrations run automatically when the application starts.
 
 ## Automatic Extraction
 
-Both extraction modes use the shared image-processing pipeline in `Services/ImageProcessingPipeline.cs`:
+The trace runs in four steps:
 
-1. Read the loaded image from the canvas.
-2. Apply background rotation if needed.
-3. Transform the diagram into polar coordinates.
-4. Build an HSV-based mask and cost map.
-5. Ignore the configured center dead zone.
-
-The dynamic-programming extractor then searches for a low-cost closed path through the polar image and simplifies the result with Ramer-Douglas-Peucker. The Fourier extractor estimates a smooth fitted path using iterative weighted Fourier fitting.
-
-Use the debug variants when tuning settings. They write intermediate images to the debug folder so you can inspect the pipeline output.
+1. `GridDetectionService` finds the centre, the rings and the spokes of the plot.
+2. `DarkCurveService` tells curve from grid when both are the same black.
+3. `CurveTracerService` unrolls the plot into a rectangle, gives every spot a cost (curve ink cheap, paper expensive) and finds the cheapest closed path. Dragged points and lines drawn with the pen are fed into the same search; what was traced under a drawn line is kept from then on.
+4. `TraceCheckService` compares the path with the ink and marks doubtful stretches.
 
 ## Database and Exports
 
@@ -162,9 +152,12 @@ AntennaReader/
   Migrations/             # EF Core database migrations
   Models/                 # Diagram, measurement, and settings models
   Services/
-    ImageProcessingPipeline.cs
-    DiagramDetectionServiceDP.cs
-    DiagramDetectionServiceFA.cs
+    GridDetectionService.cs   # centre, rings, spokes
+    DarkCurveService.cs       # curve or grid
+    CurveTracerService.cs     # cost map and cheapest path
+    TraceCheckService.cs      # doubtful stretches
+    CanvasImageService.cs     # the canvas's picture for the services
+    TraceDebugService.cs      # debug picture
   DrawingCanvas.cs        # Main interactive diagram canvas
   Interpolator.cs         # 360-degree interpolation modes
   MainWindow.xaml(.cs)    # Main application window and commands

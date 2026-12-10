@@ -105,34 +105,10 @@ namespace AntennaReader.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("INTEGER");
 
-                    b.Property<double>("CenterDeadzonePercent")
-                        .HasColumnType("REAL");
-
                     b.Property<double>("ContourStep")
                         .HasColumnType("REAL");
 
                     b.Property<int>("CsvExportPrecision")
-                        .HasColumnType("INTEGER");
-
-                    b.Property<double>("DpEpsilon")
-                        .HasColumnType("REAL");
-
-                    b.Property<int>("DpMaxShift")
-                        .HasColumnType("INTEGER");
-
-                    b.Property<int>("DpSyncInterval")
-                        .HasColumnType("INTEGER");
-
-                    b.Property<double>("FaVariance")
-                        .HasColumnType("REAL");
-
-                    b.Property<int>("FourierHarmonics")
-                        .HasColumnType("INTEGER");
-
-                    b.Property<int>("ImageDarkThreshold")
-                        .HasColumnType("INTEGER");
-
-                    b.Property<int>("ImageSaturationThreshold")
                         .HasColumnType("INTEGER");
 
                     b.Property<bool>("IsLogScale")
@@ -146,9 +122,6 @@ namespace AntennaReader.Migrations
                         .HasColumnType("TEXT");
 
                     b.Property<int>("PATExportPrecision")
-                        .HasColumnType("INTEGER");
-
-                    b.Property<int>("PreBlurKernelSize")
                         .HasColumnType("INTEGER");
 
                     b.Property<double>("lowerBound")

@@ -7,7 +7,7 @@
         mc:Ignorable="d"
         Style="{StaticResource AppWindow}"
         Title="PlotLeser"
-        Height="900" Width="1400" MinHeight="600" MinWidth="1100"
+        Height="900" Width="1540" MinHeight="600" MinWidth="1240"
         WindowStartupLocation="CenterScreen"
         AllowDrop="True" Drop="MainWindow_Drop" Closing="MainWindow_Closing">
 
@@ -73,6 +73,7 @@
                     <MenuItem x:Name="ApplyMenuItem" Header="Apply (Ctrl + L)" Click="ApplyOrEdit_Click"/>
                     <MenuItem Header="Trace Curve Again (Ctrl + H)" Click="TraceCurve_Click"/>
                     <MenuItem Header="Trace With Debug Pictures (Ctrl + Alt + H)" Click="TraceCurveDebug_Click"/>
+                    <MenuItem x:Name="PenMenuItem" Header="Pen: Draw Where the Curve Goes" IsCheckable="True" Click="Pen_Click"/>
                     <Separator/>
                     <MenuItem Header="Delete All Points (Ctrl + Shift + P)" Click="DeletePoints_Click"/>
                     <MenuItem Header="Delete Diagram (Ctrl + Shift + D)" Click="DeleteDiagram_Click"/>
@@ -80,18 +81,13 @@
 
                 <MenuItem Header="View">
                     <MenuItem x:Name="OverlayMenuItem" Header="Hide Lines (hold Space)" IsCheckable="True" Click="Overlay_Click"/>
+                    <MenuItem Header="Value List" IsCheckable="True" IsChecked="True" Click="ValueList_Click"/>
                     <MenuItem Header="Toggle Scale Mode (Ctrl + F)" Click="ToggleScaleMode_Click"/>
                 </MenuItem>
 
                 <MenuItem Header="Settings">
                     <MenuItem Header="Diagram Settings... (Ctrl + M)" Click="OpenSettings_Click"/>
                     <MenuItem Header="Manage Preferences... (Ctrl + Shift + M)" Click="OpenPreferences_Click"/>
-                    <Separator/>
-                    <MenuItem x:Name="TracingMethodMenu" Header="Tracing Method">
-                        <MenuItem Header="Detected Grid" Tag="DetectedGrid" IsChecked="True" Click="TracingMethod_Click"/>
-                        <MenuItem Header="Shortest Path (old)" Tag="ShortestPath" Click="TracingMethod_Click"/>
-                        <MenuItem Header="Fourier (old)" Tag="Fourier" Click="TracingMethod_Click"/>
-                    </MenuItem>
                 </MenuItem>
             </Menu>
         </DockPanel>
@@ -110,6 +106,10 @@
                 <local:ScalePanel x:Name="scalePanel" Visibility="Collapsed"/>
                 <Button x:Name="ApplyButton" Style="{StaticResource IconButton}" Click="ApplyOrEdit_Click">
                     <Path x:Name="ApplyIcon" Data="{StaticResource IconApply}" Style="{StaticResource Icon}"/>
+                </Button>
+                <Button x:Name="PenButton" Style="{StaticResource IconButton}" Click="Pen_Click"
+                        ToolTip="Pen: draw where the curve goes. The curve follows your line, snaps to the ink next to it, and stays that way.&#x0a;Draw again to change it. Undo takes a line back.">
+                    <Path Data="{StaticResource IconPen}" Style="{StaticResource Icon}"/>
                 </Button>
                 <Rectangle Style="{StaticResource ToolbarSeparator}"/>
 
@@ -141,6 +141,8 @@
         <Grid x:Name="CanvasHost" Grid.Row="2"/>
 
         <local:StatusNote x:Name="Note" Grid.Row="2"/>
+
+        <local:ValueList x:Name="Values" Grid.Row="2"/>
 
         <local:PictureTray x:Name="Tray" Grid.Row="3" Visibility="Collapsed"/>
     </Grid>

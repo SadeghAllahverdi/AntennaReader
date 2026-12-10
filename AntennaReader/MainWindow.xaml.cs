@@ -28,9 +28,6 @@ namespace AntennaReader
     public partial class MainWindow : Window
     {
         #region Attributes
-        // NEW: Memory to track which algorithm the user ran last so the live-tuning knows what to recalculate
-        private Func<DrawingCanvas, bool, Dictionary<int, double>>? _lastUsedAlgorithm = null;
-        private TracingMethod _tracingMethod = TracingMethod.DetectedGrid;
         private TrayPicture _picture;                 // the picture on show: one of the tray, or a blank one before any image is opened
         internal DrawingCanvas drawingCanvas => this._picture.Canvas; // the canvas of the picture on show
         private Task _detectionQueue = Task.CompletedTask; // grid detections of opened pictures, one after the other
@@ -39,7 +36,7 @@ namespace AntennaReader
         private string _lastCity = string.Empty;
         private bool _isOverlayHidden = false;        // the user hid the diagram lines with the eye button or the menu
         private bool _isSpaceHeld = false;            // the lines are hidden while Space is held
-        private enum TracingMethod { DetectedGrid, ShortestPath, Fourier } // Ctrl+H: the curve tracer, or one of the old methods
+        private bool _isPenMode = false;              // a press on the plot draws a pen stroke instead of dragging
         #endregion
 
         #region Command Bindings
@@ -212,6 +209,7 @@ namespace AntennaReader
             }
             canvas.CurveEdited += DrawingCanvas_CurveEdited;
             canvas.CheckChanged += () => PictureChanged(picture);
+            canvas.MeasurementsChanged += () => PictureChanged(picture);
             CanvasHost.Children.Add(canvas);
             return picture;
         }
@@ -245,7 +243,6 @@ namespace AntennaReader
             // 2. the new one
             this._picture = picture;
             picture.Canvas.Visibility = Visibility.Visible;
-            _lastUsedAlgorithm = null;
             NameBox.Text = picture.Name;
             if (picture.DetectedGrid != null)
             {
@@ -258,7 +255,9 @@ namespace AntennaReader
             Tray.Select(Tray.Pictures.Contains(picture) ? picture : null);
             ShowLockState();
             ShowOverlay();
+            ShowPenMode();
             ShowSaveWarning();
+            ShowValues();
             picture.Canvas.Focus();
             if (picture.Canvas.HasBackgroundImage && !picture.IsDetecting && picture.DetectedGrid == null && !picture.Canvas.HasDiagram)
             {
@@ -290,7 +289,7 @@ namespace AntennaReader
 
         #region Helper Function -> Picture Changed
         /// <summary>
-        /// a new trace, an undo or other values: the picture needs saving again, its sign and the save warning follow
+        /// a new trace, an undo or other values: the picture needs saving again, its sign, the save warning and the value list follow
         /// </summary>
         private void PictureChanged(TrayPicture picture)
         {
@@ -299,7 +298,18 @@ namespace AntennaReader
             if (picture == this._picture)
             {
                 ShowSaveWarning();
+                ShowValues();
             }
+        }
+        #endregion
+
+        #region Helper Function -> Show Values
+        /// <summary>
+        /// the dB value at every 10 degrees of the picture on show, in the list right of the canvas
+        /// </summary>
+        private void ShowValues()
+        {
+            Values.Show(drawingCanvas.measurements, drawingCanvas.Check);
         }
         #endregion
 
@@ -382,7 +392,6 @@ namespace AntennaReader
             }
             drawingCanvas.DeleteDiagram();
             SetLocked(false);
-            _lastUsedAlgorithm = null;
             CloseScalePanel();
             QueueDetection(this._picture);
         }
@@ -426,7 +435,7 @@ namespace AntennaReader
 
                 // 2. a few seconds on a 300 DPI page -> off the UI thread
                 GridCalibration calibration;
-                using (OpenCvSharp.Mat image = ImageProcessingPipeline.ReadBackgroundImage(canvas))
+                using (OpenCvSharp.Mat image = CanvasImageService.ReadBackgroundImage(canvas))
                 {
                     calibration = await Task.Run(() => GridDetectionService.DetectGrid(image));
                 }
@@ -830,9 +839,6 @@ namespace AntennaReader
             drawingCanvas.DeleteDiagram();
             CloseScalePanel(); // a hand-drawn diagram follows
             SetLocked(false);
-
-            // Clear algorithm memory if diagram is wiped
-            _lastUsedAlgorithm = null;
         }
         #endregion
 
@@ -936,48 +942,41 @@ namespace AntennaReader
         }
         #endregion
 
-        #region Click -> Tracing Method
-        /// <summary>
-        /// the method Apply and Ctrl+H use: the curve tracer or one of the old methods
-        /// </summary>
-        private void TracingMethod_Click(object sender, RoutedEventArgs e)
-        {
-            MenuItem chosen = (MenuItem)sender;
-            _tracingMethod = Enum.Parse<TracingMethod>((string)chosen.Tag);
-            foreach (MenuItem item in TracingMethodMenu.Items.OfType<MenuItem>())
-            {
-                item.IsChecked = item == chosen;
-            }
-        }
-        #endregion
-
         #region Helper Function -> Trace Curve
         /// <summary>
-        /// traces the curve with the chosen method; the curve tracer needs a locked detected grid, without one the shortest path runs
+        /// traces the curve of the detected grid; the tracer needs that grid and a locked diagram. without a detected grid the
+        /// user clicks the points by hand
         /// </summary>
         private void TraceCurve(bool isDebug)
         {
-            if (_tracingMethod == TracingMethod.Fourier)
+            if (!drawingCanvas.HasBackgroundImage)
             {
-                PerformCurveExtraction(DiagramDetectionServiceFA.ExtractCurve, isDebug);
-                return;
+                Note.Show("Open an image first.", isWarning: true);
             }
-            if (_tracingMethod == TracingMethod.DetectedGrid && drawingCanvas.CurveCalibration() != null && drawingCanvas.IsLocked)
+            else if (!drawingCanvas.HasDiagram || !drawingCanvas.IsLocked)
             {
-                TraceDetectedCurve(drawingCanvas.Anchors, drawingCanvas.RejectedTipsDeg, isDebug);
-                return;
+                Note.Show("Apply the diagram (Ctrl + L) first.", isWarning: true);
             }
-            PerformCurveExtraction(DiagramDetectionServiceDP.ExtractCurve, isDebug);
+            else if (drawingCanvas.CurveCalibration() == null)
+            {
+                Note.Show("No grid was found on this picture, so the curve cannot be traced. Click the points by hand.", isWarning: true);
+            }
+            else
+            {
+                TraceDetectedCurve(drawingCanvas.Anchors, drawingCanvas.RejectedTipsDeg, drawingCanvas.DrawnRadii, null, isDebug);
+            }
         }
         #endregion
 
         #region Helper Function -> Drawing Canvas Curve Edited
         /// <summary>
-        /// the user dragged, added or removed a ring of the traced curve: traced again with the new anchors and rejected tips
+        /// the user dragged, added or removed a ring of the traced curve or drew a line with the pen: traced again with the new anchors
+        /// and rejected tips, keeping what was drawn before and following the new line
         /// </summary>
-        private void DrawingCanvas_CurveEdited(IReadOnlyList<(double AzimuthDeg, double RadiusPx)> anchors, IReadOnlyList<double> rejectedTipsDeg)
+        private void DrawingCanvas_CurveEdited(IReadOnlyList<(double AzimuthDeg, double RadiusPx)> anchors, IReadOnlyList<double> rejectedTipsDeg,
+                                               IReadOnlyDictionary<int, double> drawnRadii, IReadOnlyList<(double AzimuthDeg, double RadiusPx)>? penLine)
         {
-            TraceDetectedCurve(anchors, rejectedTipsDeg, false);
+            TraceDetectedCurve(anchors, rejectedTipsDeg, drawnRadii, penLine, false);
         }
         #endregion
 
@@ -987,7 +986,8 @@ namespace AntennaReader
         /// map (made once per image, curve and ellipse centre, then kept on the canvas) and the path are computed off it; the 360 values
         /// and the enforced anchors are set here again, as one undo state
         /// </summary>
-        private async void TraceDetectedCurve(IReadOnlyList<(double AzimuthDeg, double RadiusPx)> anchors, IReadOnlyList<double> rejectedTipsDeg, bool isDebug)
+        private async void TraceDetectedCurve(IReadOnlyList<(double AzimuthDeg, double RadiusPx)> anchors, IReadOnlyList<double> rejectedTipsDeg,
+                                              IReadOnlyDictionary<int, double> drawnRadii, IReadOnlyList<(double AzimuthDeg, double RadiusPx)>? penLine, bool isDebug)
         {
             // 1. inputs: the grid about the ellipse's current centre, and the kept cost map unless it was made about another centre;
             //    the canvas of the picture on show now, so the result lands there even if another picture is shown meanwhile
@@ -1006,13 +1006,13 @@ namespace AntennaReader
             try
             {
                 // 2. off the UI thread: the cost map if none is kept (up to a few seconds), then the path; the image only when needed
-                using OpenCvSharp.Mat? image = (kept == null || isDebug) ? ImageProcessingPipeline.ReadBackgroundImage(canvas) : null;
+                using OpenCvSharp.Mat? image = (kept == null || isDebug) ? CanvasImageService.ReadBackgroundImage(canvas) : null;
                 TracePreparation preparation = kept ?? await Task.Run(() => CurveTracerService.PrepareTrace(image!, calibration, curveStrokeIndex));
-                TraceResult trace = await Task.Run(() => CurveTracerService.TraceCurve(preparation, anchors, rejectedTipsDeg));
+                TraceResult trace = await Task.Run(() => CurveTracerService.TraceCurve(preparation, anchors, rejectedTipsDeg, drawnRadii, penLine));
                 TraceCheck check = await Task.Run(() => TraceCheckService.CheckTrace(preparation, trace));
                 if (isDebug)
                 {
-                    DiagramDetectionServiceDP.WriteTracedCurve(image!, calibration, trace);
+                    TraceDebugService.WriteTracedCurve(image!, calibration, trace);
                 }
 
                 // 3. an undo, a deletion, another image or another curve meanwhile replaced the canvas's anchors -> the result is stale
@@ -1028,8 +1028,7 @@ namespace AntennaReader
                     measurements[degree] = canvas.DbFromDistance(trace.RadiiPerDegree[degree] / canvas.DiagramRadiusY);
                 }
                 List<(double AzimuthDeg, double RadiusPx)> autoTips = trace.Tips.Where(tip => tip.Source == TipSource.Auto).Select(tip => (tip.AzimuthDeg, tip.RadiusPx)).ToList();
-                canvas.SetTracedCurve(measurements, trace.Anchors, autoTips, rejectedTipsDeg, check, preparation);
-                _lastUsedAlgorithm = null; // live tuning would replace the traced curve with the old algorithm's
+                canvas.SetTracedCurve(measurements, trace.Anchors, autoTips, rejectedTipsDeg, check, preparation, trace.DrawnRadii);
                 if (isDebug)
                 {
                     Note.Show("Debug pictures saved to the debug folder.");
@@ -1047,56 +1046,6 @@ namespace AntennaReader
         }
         #endregion
 
-        #region Helper Function -> Perform Curve Extraction (SP or Fourier)
-        /// <summary>
-        /// Calls the Service to automatically extract the antenna curve
-        /// from the locked bounding box using the IP+MBTA algorithm.
-        /// </summary>
-        private void PerformCurveExtraction(Func<DrawingCanvas, bool, Dictionary<int, double>> extractionAlgorithm, bool isDebug)
-        {
-            // check if diagram has bg image
-            if (!drawingCanvas.HasBackgroundImage)
-            {
-                Note.Show("Open an image first.", isWarning: true);
-                return;
-            }
-
-            // check if diagram is drawn and is locked
-            if (!drawingCanvas.HasDiagram || !drawingCanvas.IsLocked)
-            {
-                Note.Show("Draw the ellipse round the diagram and Apply it (Ctrl + L) first.", isWarning: true);
-                return;
-            }
-
-            // call service to extract 
-            try
-            {
-                Dictionary<int, double> extractedData = extractionAlgorithm(drawingCanvas, isDebug);
-
-                if (extractedData != null && extractedData.Count > 0)
-                {
-                    drawingCanvas.SetMeasurements(extractedData);
-
-                    // NEW: Remember this algorithm so the Settings live-tuning knows what to run!
-                    _lastUsedAlgorithm = extractionAlgorithm;
-
-                    if (isDebug)
-                    {
-                        Note.Show("Debug pictures saved to the debug folder.");
-                    }
-                }
-                else
-                {
-                    Note.Show("Could not extract a valid curve. Try adjusting the ellipse.", isWarning: true);
-                }
-            }
-            catch (Exception ex)
-            {
-                AppDialog.Tell(this, AppDialog.Kind.Error, "Extraction Failed", $"Error extracting curve: {ex.Message}");
-            }
-        }
-        #endregion
-
         #region Click -> Delete Points
         private void DeletePoints_Click(object sender, RoutedEventArgs e)
         {
@@ -1105,7 +1054,6 @@ namespace AntennaReader
                 return;
             }
             drawingCanvas.DeleteMeasurements();
-            _lastUsedAlgorithm = null; // Clear memory if user trashes the points
         }
         #endregion
 
@@ -1129,74 +1077,19 @@ namespace AntennaReader
 
         #region Click -> Open Settings
         /// <summary>
-        /// opens drawing canvas setting window
+        /// opens the diagram settings; the canvas follows every change at once, Cancel puts the setting back
         /// </summary>
-        /// <param name="sender"></param>
-        /// <param name="e"></param>
         private void OpenSettings_Click(object sender, RoutedEventArgs e)
         {
-            // save the current setting so we can revert
             DrawingCanvasSetting settingBeforeOpen = drawingCanvas.Setting.Clone();
-            // create settings window
             SettingsWindow settingsWindow = new SettingsWindow(drawingCanvas.Setting);
             settingsWindow.Owner = this;
-            // set up listen to trigger and apply updates
-            settingsWindow.SettingChanged += (setting) => SettingsWindow_LiveTuningUpdate(settingsWindow, setting);
-            bool? result = settingsWindow.ShowDialog();
-
-            // If user clicked cancel, revert everything
-            if (result != true)
+            settingsWindow.SettingChanged += (setting) => drawingCanvas.ApplySetting(setting.Clone());
+            if (settingsWindow.ShowDialog() != true)
             {
-                RevertCanvasSettings(settingBeforeOpen);
+                drawingCanvas.ApplySetting(settingBeforeOpen);
             }
             drawingCanvas.Focus();
-        }
-        #endregion
-
-        #region Helper Function -> Live Tuning Update from Settings Window
-        private void SettingsWindow_LiveTuningUpdate(SettingsWindow window, DrawingCanvasSetting newSetting)
-        {
-            // update drawing canvas visuals first
-            drawingCanvas.ApplySetting(newSetting.Clone());
-
-            // Only run the fourier and DP algorithms if it's completely safe
-            bool isReadyForMath = drawingCanvas.HasBackgroundImage && drawingCanvas.HasDiagram && drawingCanvas.IsLocked;
-
-            if (isReadyForMath && _lastUsedAlgorithm != null)
-            {
-                try
-                {
-                    Dictionary<int, double> extractedData = _lastUsedAlgorithm(drawingCanvas, false);
-                    if (extractedData != null && extractedData.Count > 0)
-                    {
-                        drawingCanvas.SetMeasurements(extractedData);
-                        window.HideInlineError(); // Math worked, hide the warning!
-                    }
-                }
-                catch
-                {
-                    window.ShowInlineError(); // Math failed, turn on the orange warning!
-                }
-            }
-        }
-        #endregion
-
-        #region Helper Function -> Revert Canvas Settings
-        private void RevertCanvasSettings(DrawingCanvasSetting originalSetting)
-        {
-            // Put the old rings back
-            drawingCanvas.ApplySetting(originalSetting);
-
-            // Put the old curve back if we can
-            bool isReadyForMath = drawingCanvas.HasBackgroundImage && drawingCanvas.HasDiagram && drawingCanvas.IsLocked;
-            if (isReadyForMath && _lastUsedAlgorithm != null)
-            {
-                try
-                {
-                    drawingCanvas.SetMeasurements(_lastUsedAlgorithm(drawingCanvas, false));
-                }
-                catch { }
-            }
         }
         #endregion
 
@@ -1266,6 +1159,39 @@ namespace AntennaReader
         {
             _isOverlayHidden = !_isOverlayHidden;
             ShowOverlay();
+        }
+        #endregion
+
+        #region Click -> Pen
+        /// <summary>
+        /// switches the pen on or off: painting over the traced curve tells the tracer where the curve goes
+        /// </summary>
+        private void Pen_Click(object sender, RoutedEventArgs e)
+        {
+            _isPenMode = !_isPenMode;
+            ShowPenMode();
+        }
+        #endregion
+
+        #region Helper Function -> Show Pen Mode
+        /// <summary>
+        /// the canvas, the pen button (tinted while on) and the menu item after the pen was switched or another picture shown
+        /// </summary>
+        private void ShowPenMode()
+        {
+            drawingCanvas.IsPenMode = _isPenMode;
+            PenButton.Background = _isPenMode ? (Brush)FindResource("ToolOnBrush") : Brushes.Transparent;
+            PenMenuItem.IsChecked = _isPenMode;
+        }
+        #endregion
+
+        #region Click -> Value List
+        /// <summary>
+        /// shows or hides the table of values right of the canvas; the canvas takes the room
+        /// </summary>
+        private void ValueList_Click(object sender, RoutedEventArgs e)
+        {
+            Values.Visibility = ((MenuItem)sender).IsChecked ? Visibility.Visible : Visibility.Collapsed;
         }
         #endregion
 
