@@ -16,6 +16,8 @@
     <SolidColorBrush x:Key="ToolOnBrush" Color="#CFE4FA"/>
     <SolidColorBrush x:Key="AccentBrush" Color="#0F6CBD"/>
     <SolidColorBrush x:Key="DangerBrush" Color="#C42B1C"/>
+    <SolidColorBrush x:Key="PdfBrush" Color="#C42B1C"/>
+    <SolidColorBrush x:Key="PdfTintBrush" Color="#FDF3F2"/>
     <SolidColorBrush x:Key="WarningBrush" Color="#F7630C"/>
     <SolidColorBrush x:Key="FitsBrush" Color="#107C10"/>
     <SolidColorBrush x:Key="IconBrush" Color="#242424"/>

@@ -88,10 +88,13 @@ namespace AntennaReader
             scalePanel.ReadyChanged += ShowLockState;
             Tray.PictureChosen += ShowPicture;
             Tray.RemoveRequested += RemovePicture;
+            Tray.DuplicateRequested += DuplicatePicture;
+            Tray.PageChosen += OpenPage;
             Tray.AddRequested += () => OpenImage_Click(this, new RoutedEventArgs());
             Tray.SaveAllRequested += () => SavePictures(Tray.Pictures.ToList());
             this.PreviewKeyDown += MainWindow_PreviewKeyDown;
             this.PreviewKeyUp += MainWindow_PreviewKeyUp;
+            PdfPageService.ClearPagePictures();
             this._picture = NewPicture(string.Empty, new DrawingCanvasSetting());
             ShowPicture(this._picture);
         }
@@ -110,31 +113,116 @@ namespace AntennaReader
             AppSettings appSettings = AppSettingsService.Load();
             OpenFileDialog openFileDialog = new OpenFileDialog
             {
-                Filter = "Image Files (*.png;*.jpg;*.jpeg)|*.png;*.jpg;*.jpeg",
+                Filter = "Pictures and PDF files (*.png;*.jpg;*.jpeg;*.pdf)|*.png;*.jpg;*.jpeg;*.pdf",
                 InitialDirectory = Directory.Exists(appSettings.PictureFolder) ? appSettings.PictureFolder : AppPaths.ImageFolder,
-                Title = "Select pictures of antenna diagrams",
+                Title = "Select pictures or PDF files of antenna diagrams",
                 Multiselect = true
             };
             if (openFileDialog.ShowDialog() == true)
             {
                 appSettings.PictureFolder = System.IO.Path.GetDirectoryName(openFileDialog.FileNames[0]) ?? "";
                 AppSettingsService.Save(appSettings);
-                OpenPictures(openFileDialog.FileNames);
+                OpenFiles(openFileDialog.FileNames);
             }
         }
         #endregion
 
-        #region Drop -> Pictures
+        #region Drop -> Files
         /// <summary>
-        /// images dropped on the window open like Open does
+        /// files dropped on the window open like Open does
         /// </summary>
         private void MainWindow_Drop(object sender, DragEventArgs e)
         {
-            string[] extensions = { ".png", ".jpg", ".jpeg" };
             if (e.Data.GetData(DataFormats.FileDrop) is string[] files)
             {
-                OpenPictures(files.Where(file => extensions.Contains(System.IO.Path.GetExtension(file).ToLowerInvariant())));
+                OpenFiles(files);
             }
+        }
+        #endregion
+
+        #region Helper Function -> Open Files
+        /// <summary>
+        /// pictures open as cards of the tray; a PDF file as a tab with its pages, which open when clicked. other files are left out
+        /// </summary>
+        private void OpenFiles(IEnumerable<string> filePaths)
+        {
+            string[] pictureTypes = { ".png", ".jpg", ".jpeg" };
+            ILookup<string, string> byType = filePaths.ToLookup(filePath => System.IO.Path.GetExtension(filePath).ToLowerInvariant());
+            OpenPictures(pictureTypes.SelectMany(type => byType[type]));
+            foreach (string pdfPath in byType[".pdf"])
+            {
+                OpenPdf(pdfPath);
+            }
+        }
+        #endregion
+
+        #region Helper Function -> Open Pdf
+        /// <summary>
+        /// puts a PDF file into the tray: nothing is opened or detected until the user clicks a page
+        /// </summary>
+        private async void OpenPdf(string pdfPath)
+        {
+            string fileName = System.IO.Path.GetFileName(pdfPath);
+            if (Tray.HasPdf(pdfPath))
+            {
+                Note.Show($"{fileName} is already in the tray.", isWarning: true);
+                return;
+            }
+            try
+            {
+                List<BitmapSource> thumbnails = await Task.Run(() => PdfPageService.ReadThumbnails(pdfPath));
+                Tray.AddPdf(new TrayPdf(pdfPath, thumbnails));
+                Note.Show($"{fileName}: click a page in the tray to open it.");
+            }
+            catch (Exception)
+            {
+                Note.Show($"Could not open: {fileName}", isWarning: true);
+            }
+        }
+        #endregion
+
+        #region Helper Function -> Open Page
+        /// <summary>
+        /// a page of a PDF becomes a picture of the tray like an opened image: shown, and its grid detected
+        /// </summary>
+        private async void OpenPage(TrayPage page)
+        {
+            if (page.IsOpening || !HasRoomInTray())
+            {
+                return;
+            }
+            page.IsOpening = true;
+            try
+            {
+                string picturePath = await Task.Run(() => PdfPageService.WritePagePicture(page.Pdf.FilePath, page.Number));
+                TrayPicture opened = NewPicture(picturePath, drawingCanvas.Setting.Clone(), page);
+                Tray.Pictures.Add(opened);
+                QueueDetection(opened);
+                ShowPicture(opened);
+            }
+            catch (Exception)
+            {
+                Note.Show($"Could not open page {page.Number} of {System.IO.Path.GetFileName(page.Pdf.FilePath)}.", isWarning: true);
+            }
+            finally
+            {
+                page.IsOpening = false;
+            }
+        }
+        #endregion
+
+        #region Helper Function -> Has Room In Tray
+        /// <summary>
+        /// false, with a note, when the tray holds as many pictures as it may
+        /// </summary>
+        private bool HasRoomInTray()
+        {
+            if (Tray.Pictures.Count < MaxPictures)
+            {
+                return true;
+            }
+            Note.Show($"The tray holds {MaxPictures} pictures. Save and remove some first.", isWarning: true);
+            return false;
         }
         #endregion
 
@@ -189,7 +277,6 @@ namespace AntennaReader
             {
                 QueueDetection(picture);
             }
-            Tray.Visibility = Visibility.Visible;
             ShowPicture(opened[0]);
         }
         #endregion
@@ -197,13 +284,13 @@ namespace AntennaReader
         #region Helper Function -> New Picture
         /// <summary>
         /// a picture with its own canvas, hidden until shown; an empty file path gives a picture without an image: the blank one, or
-        /// a saved antenna
+        /// a saved antenna. page -> the PDF page the image file was made from
         /// </summary>
-        private TrayPicture NewPicture(string filePath, DrawingCanvasSetting setting)
+        private TrayPicture NewPicture(string filePath, DrawingCanvasSetting setting, TrayPage? page = null)
         {
             DrawingCanvas canvas = new DrawingCanvas { Background = Brushes.DimGray, ClipToBounds = true, Visibility = Visibility.Hidden };
             canvas.ApplySetting(setting);
-            TrayPicture picture = new TrayPicture(canvas, filePath);
+            TrayPicture picture = new TrayPicture(canvas, filePath, page);
             if (filePath.Length > 0)
             {
                 canvas.SetBackgroundImage(filePath);
@@ -377,7 +464,34 @@ namespace AntennaReader
                 ShowPicture(next);
             }
             CanvasHost.Children.Remove(picture.Canvas);
-            Tray.Visibility = (Tray.Pictures.Count > 0) ? Visibility.Visible : Visibility.Collapsed;
+        }
+        #endregion
+
+        #region Helper Function -> Duplicate Picture
+        /// <summary>
+        /// a second card of the same image next to the picture's, to trace another curve of it (another colour). its grid is
+        /// detected again; the ring numbers typed for the picture are already in its boxes, the curve is left to pick
+        /// </summary>
+        private void DuplicatePicture(TrayPicture picture)
+        {
+            if (picture.FilePath.Length == 0 || !HasRoomInTray())
+            {
+                return;
+            }
+            try
+            {
+                TrayPicture copy = NewPicture(picture.FilePath, picture.Canvas.Setting.Clone(), picture.Page);
+                bool isInBoxes = picture == this._picture && scalePanel.IsOpen; // what is typed for the picture on show is still in the boxes
+                copy.OuterRing = isInBoxes ? scalePanel.OuterText : picture.OuterRing;
+                copy.NextRing = isInBoxes ? scalePanel.NextText : picture.NextRing;
+                Tray.Pictures.Insert(Tray.Pictures.IndexOf(picture) + 1, copy);
+                QueueDetection(copy);
+                ShowPicture(copy);
+            }
+            catch (Exception)
+            {
+                Note.Show($"Could not open: {System.IO.Path.GetFileName(picture.FilePath)}", isWarning: true);
+            }
         }
         #endregion
 
@@ -394,6 +508,9 @@ namespace AntennaReader
             drawingCanvas.DeleteDiagram();
             SetLocked(false);
             CloseScalePanel();
+            this._picture.OuterRing = string.Empty; // the ring numbers and the curve are asked again
+            this._picture.NextRing = string.Empty;
+            this._picture.CurveStrokeIndex = null;
             QueueDetection(this._picture);
         }
         #endregion
@@ -451,12 +568,10 @@ namespace AntennaReader
                 double radiusX = calibration.RingRadiiX[0];
                 double radiusY = calibration.RingRadiiY[0];
                 canvas.SetDiagramBounds(new Point(centreX - radiusX, centreY - radiusY), new Point(centreX + radiusX, centreY + radiusY));
+                canvas.ShowWholeDiagram(); // a whole page is larger than the view
 
                 // 4. the user types the ring numbers (and picks the curve) in the toolbar, then Apply
                 picture.DetectedGrid = calibration;
-                picture.OuterRing = string.Empty;
-                picture.NextRing = string.Empty;
-                picture.CurveStrokeIndex = null;
             }
             catch (Exception ex)
             {
@@ -771,9 +886,8 @@ namespace AntennaReader
         public void ImportDiagramById(int id)
         {
             // 1. room in the tray
-            if (Tray.Pictures.Count >= MaxPictures)
+            if (!HasRoomInTray())
             {
-                Note.Show($"The tray holds {MaxPictures} pictures. Save and remove some first.", isWarning: true);
                 return;
             }
 
@@ -795,16 +909,16 @@ namespace AntennaReader
                 measurements[m.Angle] = m.DbValue;
             }
 
-            // 3. the tray first: when it appears, the view gets smaller
-            Tray.Visibility = Visibility.Visible;
-            UpdateLayout();
-
-            // 4. its picture, drawn in the view and marked as saved: it is what the database holds
+            // 3. its picture in the tray first: when the tray appears, the view gets smaller
             TrayPicture picture = NewPicture(string.Empty, drawingCanvas.Setting.Clone());
             picture.Name = AntennaNameService.Clean(diagram.AntennaName); // names saved before the name rules fit the name box
+            Tray.Pictures.Add(picture);
+            UpdateLayout();
+
+            // 4. drawn in the view and marked as saved: it is what the database holds
             picture.Canvas.ShowSavedValues(measurements, CanvasHost.RenderSize);
             picture.IsSaved = true;
-            Tray.Pictures.Add(picture);
+            picture.RefreshStatus();
             ShowPicture(picture);
         }
         #endregion

@@ -64,7 +64,7 @@
 
                 <StackPanel DockPanel.Dock="Left" Orientation="Horizontal">
                     <!-- pictures -->
-                    <Button Style="{StaticResource IconButton}" Click="OpenImage_Click" ToolTip="Open pictures (Ctrl + O)">
+                    <Button Style="{StaticResource IconButton}" Click="OpenImage_Click" ToolTip="Open pictures or PDF files (Ctrl + O)">
                         <Path Data="{StaticResource IconOpen}" Style="{StaticResource Icon}"/>
                     </Button>
                     <Button Style="{StaticResource IconButton}" Click="OpenDB_Click" ToolTip="Database browser (Ctrl + Shift + O)">

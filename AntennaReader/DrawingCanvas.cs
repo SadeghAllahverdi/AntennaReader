@@ -1805,6 +1805,38 @@ namespace AntennaReader
         }
         #endregion
 
+        #region Helper Function (Show Whole Diagram)
+        /// <summary>
+        /// zooms out and centres the view when the ellipse does not fit in it (a scanned page, a page of a PDF), so that the whole
+        /// diagram is seen with some room round it. a diagram that fits is left where it is
+        /// </summary>
+        public void ShowWholeDiagram()
+        {
+            const double ViewShare = 0.85; // of the view the diagram fills at most
+            if (this.DiagramCenter is not Point centre || this.ActualWidth == 0 || this.ActualHeight == 0)
+            {
+                return;
+            }
+
+            // 1. the ellipse on the screen
+            Rect onScreen = new Rect(
+                (centre.X - this.DiagramRadiusX) * this._zoomFactor + this._origin.X,
+                (centre.Y - this.DiagramRadiusY) * this._zoomFactor + this._origin.Y,
+                2 * this.DiagramRadiusX * this._zoomFactor,
+                2 * this.DiagramRadiusY * this._zoomFactor);
+            if (new Rect(this.RenderSize).Contains(onScreen))
+            {
+                return;
+            }
+
+            // 2. smaller if it has to be, and in the middle
+            double fitting = ViewShare * Math.Min(this.ActualWidth / (2 * this.DiagramRadiusX), this.ActualHeight / (2 * this.DiagramRadiusY));
+            this._zoomFactor = Math.Clamp(Math.Min(this._zoomFactor, fitting), 0.1, 60.0);
+            this._origin = new Point(this.ActualWidth / 2 - centre.X * this._zoomFactor, this.ActualHeight / 2 - centre.Y * this._zoomFactor);
+            this.InvalidateVisual();
+        }
+        #endregion
+
         #region Helper Function (Show Saved Values)
         /// <summary>
         /// a saved antenna, which has no picture: a standard circle in the middle of the view, locked, with the saved values on it.

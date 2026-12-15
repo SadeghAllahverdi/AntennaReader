@@ -65,8 +65,10 @@ You can also open `AntennaReader.sln` in Visual Studio and run the `AntennaReade
 ## Basic Workflow
 
 1. Open one or more pictures with `Ctrl+O` or by dropping them on the window. Each one gets a card in the tray. The Open dialog starts in the folder you opened pictures from last.
+   A PDF file opens the same way: it gets a slim tab in the tray, followed by its pages as faint cards. Click a page to open it as a picture; the minus on the tab folds the pages you did not open away, the plus brings them back, and a right-click on the tab removes the file from the tray. A page with two plots is detected as one plot only.
 2. The grid is detected and the ellipse is put on the outermost ring. Move or resize the ellipse if it is off.
 3. Type the dB values of the two marked rings and pick the curve.
+   For a diagram with several curves (one red, one blue): trace the first, then press the duplicate button on its card. A second card of the same picture appears next to it with the ring numbers already filled in; pick the other curve there and apply. A bright and a dark line of the same colour (a red curve and a dark red limit line) are offered as two curves.
 4. Apply with `Ctrl+L`: the diagram is locked and the curve is traced.
 5. Correct the trace where needed: drag a point, or switch on the pen and draw where the curve goes. The curve follows the drawn line and stays that way; draw again to change it.
 6. If no grid is found, draw the ellipse by hand, lock it, and click the points on the curve.
@@ -111,6 +113,7 @@ Important paths:
 | `%LOCALAPPDATA%\AntennaReader\Exports` | CSV and PAT exports |
 | `%LOCALAPPDATA%\AntennaReader\Debug\<picture name>` | Debug pictures of a trace: `1_grid`, `2_ink_classes`, `3_cost_map`, `4_traced_curve`, `5_check` (+ `5_check.txt`) |
 | `%LOCALAPPDATA%\AntennaReader\settings.json` | App-wide settings: the folder pictures were opened from last |
+| `%LOCALAPPDATA%\AntennaReader\Pages` | Pictures of opened PDF pages; cleared at every start |
 
 Database migrations run automatically when the application starts.
 
@@ -158,8 +161,12 @@ AntennaReader/
     CanvasImageService.cs     # the canvas's picture for the services
     TraceDebugService.cs      # debug pictures of every stage of a trace
     AppSettingsService.cs     # app-wide settings file
+    PdfPageService.cs         # pages of a PDF file as pictures (Docnet / PDFium)
   AppIcon.ico             # Icon of the exe, the taskbar and every window
   DrawingCanvas.cs        # Main interactive diagram canvas
+  PictureTray.xaml(.cs)   # The strip of cards: pictures, PDF tabs and their pages
+  TrayPicture.cs          # One picture of the tray
+  TrayPdf.cs              # A PDF file of the tray and its pages
   Interpolator.cs         # 360-degree interpolation modes
   MainWindow.xaml(.cs)    # Main application window and commands
   DatabaseBrowser.xaml(.cs)

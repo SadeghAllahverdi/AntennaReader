@@ -6,7 +6,7 @@
     <Border Background="{StaticResource ChromeBrush}" BorderBrush="{StaticResource StrokeBrush}" BorderThickness="0,1,0,0">
         <DockPanel Margin="6,4">
             <Button DockPanel.Dock="Left" Style="{StaticResource IconButton}" Width="40" Height="86" Click="Add_Click"
-                    ToolTip="Add pictures (or drop them on the window)">
+                    ToolTip="Add pictures or PDF files (or drop them on the window)">
                 <Path Data="{StaticResource IconAdd}" Style="{StaticResource Icon}"/>
             </Button>
             <Button DockPanel.Dock="Right" Content="Save All" Style="{StaticResource AccentBtn}" VerticalAlignment="Center" Margin="8,0,2,0"
@@ -21,7 +21,7 @@
                     </ItemsPanelTemplate>
                 </ListBox.ItemsPanel>
 
-                <!-- a card: thumbnail with the status sign, the name below; ringed in blue when on show -->
+                <!-- the holder of a card; each kind of card draws itself below -->
                 <ListBox.ItemContainerStyle>
                     <Style TargetType="ListBoxItem">
                         <Setter Property="Margin" Value="3,0"/>
@@ -30,28 +30,21 @@
                         <Setter Property="Template">
                             <Setter.Value>
                                 <ControlTemplate TargetType="ListBoxItem">
-                                    <Border x:Name="Card" Width="108" Background="{StaticResource SurfaceBrush}" BorderBrush="{StaticResource StrokeBrush}"
-                                            BorderThickness="1" CornerRadius="4" Padding="1">
-                                        <ContentPresenter/>
-                                    </Border>
-                                    <ControlTemplate.Triggers>
-                                        <Trigger Property="IsMouseOver" Value="True">
-                                            <Setter TargetName="Card" Property="BorderBrush" Value="{StaticResource StrokeStrongBrush}"/>
-                                        </Trigger>
-                                        <Trigger Property="IsSelected" Value="True">
-                                            <Setter TargetName="Card" Property="BorderBrush" Value="{StaticResource AccentBrush}"/>
-                                            <Setter TargetName="Card" Property="BorderThickness" Value="2"/>
-                                            <Setter TargetName="Card" Property="Padding" Value="0"/>
-                                        </Trigger>
-                                    </ControlTemplate.Triggers>
+                                    <ContentPresenter/>
                                 </ControlTemplate>
                             </Setter.Value>
                         </Setter>
                     </Style>
                 </ListBox.ItemContainerStyle>
 
-                <ListBox.ItemTemplate>
+                <ListBox.Resources>
+                    <!-- a picture: thumbnail with the status sign, the name below; ringed in blue when on show.
+                         the line below marks the pages of a PDF -->
                     <DataTemplate DataType="{x:Type local:TrayPicture}">
+                        <DockPanel>
+                        <Rectangle x:Name="PdfLine" DockPanel.Dock="Bottom" Height="2" Margin="0,2,0,0" Fill="{StaticResource PdfBrush}"/>
+                        <Border x:Name="Card" Width="108" Background="{StaticResource SurfaceBrush}" BorderBrush="{StaticResource StrokeBrush}"
+                                BorderThickness="1" CornerRadius="4" Padding="1">
                         <Grid x:Name="Face" Background="Transparent">
                             <Grid.RowDefinitions>
                                 <RowDefinition Height="60"/>
@@ -72,7 +65,16 @@
                                 </Path>
                             </Border>
 
-                            <!-- remove, top right, on hover -->
+                            <!-- duplicate and remove, top right, on hover -->
+                            <Button x:Name="DuplicateButton" Style="{StaticResource IconButton}" Width="22" Height="22" Margin="2,2,26,2"
+                                    HorizontalAlignment="Right" VerticalAlignment="Top" Background="{StaticResource SurfaceBrush}"
+                                    Visibility="Hidden" Click="Duplicate_Click" ToolTip="Duplicate: a second card of this picture, to trace another curve of it">
+                                <Path Data="{StaticResource IconCopy}" Style="{StaticResource Icon}" RenderTransformOrigin="0.5,0.5">
+                                    <Path.RenderTransform>
+                                        <ScaleTransform ScaleX="0.7" ScaleY="0.7"/>
+                                    </Path.RenderTransform>
+                                </Path>
+                            </Button>
                             <Button x:Name="RemoveButton" Style="{StaticResource IconButton}" Width="22" Height="22" Margin="2"
                                     HorizontalAlignment="Right" VerticalAlignment="Top" Background="{StaticResource SurfaceBrush}"
                                     Visibility="Hidden" Click="Remove_Click" ToolTip="Remove from the tray">
@@ -86,12 +88,25 @@
                             <TextBlock x:Name="NameText" Grid.Row="1" Text="{Binding Label}" FontSize="12" Margin="6,2,6,4"
                                        TextTrimming="CharacterEllipsis" HorizontalAlignment="Center" ToolTip="{Binding Label}"/>
                         </Grid>
+                        </Border>
+                        </DockPanel>
                         <DataTemplate.Triggers>
                             <Trigger SourceName="Face" Property="IsMouseOver" Value="True">
                                 <Setter TargetName="RemoveButton" Property="Visibility" Value="Visible"/>
+                                <Setter TargetName="DuplicateButton" Property="Visibility" Value="Visible"/>
+                                <Setter TargetName="Card" Property="BorderBrush" Value="{StaticResource StrokeStrongBrush}"/>
                             </Trigger>
+                            <DataTrigger Binding="{Binding IsSelected, RelativeSource={RelativeSource AncestorType=ListBoxItem}}" Value="True">
+                                <Setter TargetName="Card" Property="BorderBrush" Value="{StaticResource AccentBrush}"/>
+                                <Setter TargetName="Card" Property="BorderThickness" Value="2"/>
+                                <Setter TargetName="Card" Property="Padding" Value="0"/>
+                            </DataTrigger>
+                            <DataTrigger Binding="{Binding Page}" Value="{x:Null}">
+                                <Setter TargetName="PdfLine" Property="Visibility" Value="Hidden"/>
+                            </DataTrigger>
                             <DataTrigger Binding="{Binding Thumbnail}" Value="{x:Null}">
                                 <Setter TargetName="SavedAntennaIcon" Property="Visibility" Value="Visible"/>
+                                <Setter TargetName="DuplicateButton" Property="Visibility" Value="Collapsed"/>
                             </DataTrigger>
                             <DataTrigger Binding="{Binding IsNamed}" Value="False">
                                 <Setter TargetName="NameText" Property="FontStyle" Value="Italic"/>
@@ -123,7 +138,70 @@
                             </DataTrigger>
                         </DataTemplate.Triggers>
                     </DataTemplate>
-                </ListBox.ItemTemplate>
+
+                    <!-- a page of a PDF that is not opened yet: faint; a click opens it -->
+                    <DataTemplate DataType="{x:Type local:TrayPage}">
+                        <DockPanel Background="Transparent" PreviewMouseLeftButtonDown="Page_Press" ToolTip="Open this page">
+                            <Rectangle DockPanel.Dock="Bottom" Height="2" Margin="0,2,0,0" Fill="{StaticResource PdfBrush}"/>
+                            <Border x:Name="Card" Width="108" Background="{StaticResource SurfaceBrush}" BorderBrush="#E6E6E6"
+                                    BorderThickness="1" CornerRadius="4" Padding="1">
+                                <Grid>
+                                    <Grid.RowDefinitions>
+                                        <RowDefinition Height="60"/>
+                                        <RowDefinition Height="Auto"/>
+                                    </Grid.RowDefinitions>
+                                    <Image x:Name="PagePicture" Source="{Binding Thumbnail}" Stretch="Uniform" Margin="4,4,4,0" Opacity="0.45"/>
+                                    <TextBlock Grid.Row="1" Text="{Binding Label}" FontSize="12" Margin="6,2,6,4" HorizontalAlignment="Center"
+                                               Foreground="{StaticResource SubtleTextBrush}"/>
+                                </Grid>
+                            </Border>
+                        </DockPanel>
+                        <DataTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Card" Property="BorderBrush" Value="{StaticResource StrokeStrongBrush}"/>
+                                <Setter TargetName="PagePicture" Property="Opacity" Value="0.85"/>
+                            </Trigger>
+                        </DataTemplate.Triggers>
+                    </DataTemplate>
+
+                    <!-- a PDF file: a slim tab before its pages; minus folds the pages that were not opened away, plus brings them back -->
+                    <DataTemplate DataType="{x:Type local:TrayPdf}">
+                        <DockPanel Background="Transparent" PreviewMouseLeftButtonDown="Pdf_Press" ToolTip="{Binding Hint}">
+                            <DockPanel.ContextMenu>
+                                <ContextMenu>
+                                    <MenuItem Header="Remove PDF From Tray" Click="RemovePdf_Click"/>
+                                </ContextMenu>
+                            </DockPanel.ContextMenu>
+                            <Rectangle DockPanel.Dock="Bottom" Height="2" Margin="0,2,0,0" Fill="{StaticResource PdfBrush}"/>
+                            <Border x:Name="Tab" Width="30" Background="{StaticResource PdfTintBrush}" BorderBrush="{StaticResource PdfBrush}"
+                                    BorderThickness="1" CornerRadius="4">
+                                <DockPanel>
+                                    <Path x:Name="Sign" DockPanel.Dock="Top" Data="{StaticResource IconSubtract}" Style="{StaticResource Icon}"
+                                          HorizontalAlignment="Center" Margin="0,4,0,0" RenderTransformOrigin="0.5,0.5">
+                                        <Path.RenderTransform>
+                                            <ScaleTransform ScaleX="0.8" ScaleY="0.8"/>
+                                        </Path.RenderTransform>
+                                    </Path>
+                                    <!-- written upwards; the width is its length along the tab -->
+                                    <TextBlock Text="{Binding Name}" FontSize="12" Foreground="{StaticResource PdfBrush}" TextTrimming="CharacterEllipsis"
+                                               Width="54" HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="0,0,0,4">
+                                        <TextBlock.LayoutTransform>
+                                            <RotateTransform Angle="-90"/>
+                                        </TextBlock.LayoutTransform>
+                                    </TextBlock>
+                                </DockPanel>
+                            </Border>
+                        </DockPanel>
+                        <DataTemplate.Triggers>
+                            <DataTrigger Binding="{Binding IsFolded}" Value="True">
+                                <Setter TargetName="Sign" Property="Data" Value="{StaticResource IconAdd}"/>
+                            </DataTrigger>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Tab" Property="Background" Value="#FBE6E3"/>
+                            </Trigger>
+                        </DataTemplate.Triggers>
+                    </DataTemplate>
+                </ListBox.Resources>
             </ListBox>
         </DockPanel>
     </Border>

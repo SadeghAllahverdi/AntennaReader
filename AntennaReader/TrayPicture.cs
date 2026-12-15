@@ -20,6 +20,7 @@ namespace AntennaReader
         #region Attributes
         public DrawingCanvas Canvas { get; }
         public string FilePath { get; }                     // empty for a picture without an image: the blank one before any is opened, or a saved antenna
+        public TrayPage? Page { get; }                      // the PDF page this picture was opened from; null -> an image file or no image
         public BitmapImage? Thumbnail { get; }
         public GridCalibration? DetectedGrid { get; set; }  // the grid found on the image; null -> none found or not detected yet
         public GridCalibration? AppliedGrid { get; set; }   // the detected grid as Apply read it; null -> no detected scale applied
@@ -33,7 +34,9 @@ namespace AntennaReader
             set { this._name = value; this.Changed(nameof(Name)); this.Changed(nameof(Label)); this.Changed(nameof(IsNamed)); }
         }
         public bool IsNamed => this.Name.Length > 0;
-        public string Label => this.IsNamed ? this.Name : Path.GetFileNameWithoutExtension(this.FilePath); // shown under the thumbnail
+        public string Label => this.IsNamed ? this.Name                                    // shown under the thumbnail
+                             : this.Page != null ? $"{this.Page.Label} {this.Page.Pdf.Name}" // the page number first: the card cuts long text
+                             : Path.GetFileNameWithoutExtension(this.FilePath);
         public bool IsDetecting { get; set; }
         public bool IsSaved { get; set; }                   // saved, and not traced again since
         public PictureStatus Status => this.IsDetecting ? PictureStatus.Detecting
@@ -45,10 +48,11 @@ namespace AntennaReader
         #endregion
 
         #region Constructor
-        public TrayPicture(DrawingCanvas canvas, string filePath)
+        public TrayPicture(DrawingCanvas canvas, string filePath, TrayPage? page = null)
         {
             this.Canvas = canvas;
             this.FilePath = filePath;
+            this.Page = page;
             this.Thumbnail = (filePath.Length > 0) ? LoadThumbnail(filePath) : null;
         }
         #endregion
