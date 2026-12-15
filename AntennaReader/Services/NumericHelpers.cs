@@ -171,6 +171,20 @@ namespace AntennaReader.Services
         }
         #endregion
 
+        #region Helper Function (Shade)
+        /// <summary>
+        /// how bright the colour of a pixel is, 0 .. 255, with the white of the paper taken out. at the soft edge of a line the
+        /// colour is mixed with white, which leaves this value as it is: a bright red and its edge give 255, a dark red and its
+        /// edge about 120
+        /// </summary>
+        public static double Shade(int blue, int green, int red)
+        {
+            int low = Math.Min(blue, Math.Min(green, red));
+            int high = Math.Max(blue, Math.Max(green, red));
+            return (low == 255) ? 255.0 : 255.0 * (high - low) / (255 - low);
+        }
+        #endregion
+
         #region Helper Function (Angle Difference)
         /// <summary>
         /// size of the angle between two azimuths, 0 .. 180 deg

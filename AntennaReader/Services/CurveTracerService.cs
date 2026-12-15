@@ -454,7 +454,7 @@ namespace AntennaReader.Services
             bool isDark = curveStrokeIndex == GridCalibration.DarkCurve;
             byte[] curve = isDark
                 ? DarkCurveService.KeepLongRuns(dark, size, rOuterWork)
-                : DropTextFringes(ColourMask(chroma, hue, disc, calibration.ColourStrokes[curveStrokeIndex].MeanRgb), dark, size, k, rOuterWork);
+                : DropTextFringes(ColourMask(bgr, chroma, hue, disc, calibration.ColourStrokes[curveStrokeIndex]), dark, size, k, rOuterWork);
             double strokeWidth = StrokeWidth(curve, size);
             bool[] ink = new bool[size * size];
             for (int i = 0; i < ink.Length; i++)
@@ -650,11 +650,14 @@ namespace AntennaReader.Services
 
         #region Helper Function (Colour Mask)
         /// <summary>
-        /// disc pixels of the candidate's colour: clearly coloured and close to its hue, 0 / 255 (port of trace._colour_mask).
-        /// chroma = max - min channel and hue = OpenCV hue 0..179 of every pixel
+        /// disc pixels of the candidate's colour: clearly coloured, close to its hue and of its shades, 0 / 255 (port of
+        /// trace._colour_mask; the shades are not in the original). bgr = the pixels, chroma = max - min channel and
+        /// hue = OpenCV hue 0..179 of every pixel
         /// </summary>
-        private static byte[] ColourMask(byte[] chroma, byte[] hue, bool[] disc, int[] meanRgb)
+        private static byte[] ColourMask(byte[] bgr, byte[] chroma, byte[] hue, bool[] disc, ColourStroke stroke)
         {
+            int[] meanRgb = stroke.MeanRgb;
+            bool hasAllShades = stroke.ShadeFrom <= 0.0 && stroke.ShadeTo > 255.0; // the only line of its hue
             const double ChromaRelative = 0.4; // chroma >= this * the candidate's own chroma ...
             const double ChromaLow = 30.0;     // ... clipped to ChromaLow .. ChromaHigh
             const double ChromaHigh = 60.0;
@@ -673,7 +676,9 @@ namespace AntennaReader.Services
             for (int i = 0; i < mask.Length; i++)
             {
                 double hueDifference = Math.Abs((hue[i] * 2.0 - candidateHue + 540.0) % 360.0 - 180.0);
-                if (disc[i] && chroma[i] >= threshold && hueDifference <= HueTolerance) mask[i] = 255;
+                if (!disc[i] || chroma[i] < threshold || hueDifference > HueTolerance) continue;
+                double shade = hasAllShades ? 0.0 : NumericHelpers.Shade(bgr[3 * i], bgr[3 * i + 1], bgr[3 * i + 2]);
+                if (hasAllShades || (shade >= stroke.ShadeFrom && shade < stroke.ShadeTo)) mask[i] = 255;
             }
             return mask;
         }

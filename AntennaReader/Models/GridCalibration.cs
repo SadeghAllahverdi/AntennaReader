@@ -24,14 +24,17 @@ namespace AntennaReader.Models
     }
 
     /// <summary>
-    /// Coloured pixels of one hue inside the plot disc: a candidate for the pattern curve.
+    /// Coloured pixels of one hue inside the plot disc: a candidate for the pattern curve. When the hue holds a bright and a dark
+    /// line (a red curve and a dark red limit line), each is a stroke of its own with its part of the shades.
     /// </summary>
     public class ColourStroke
     {
-        public string Name { get; set; } = "";          // red, orange, yellow, green, cyan, blue, purple or magenta
+        public string Name { get; set; } = "";          // red, orange, yellow, green, cyan, blue, purple or magenta; "dark red" for the darker line of a hue
         public int[] MeanRgb { get; set; } = new int[3];
         public int PixelCount { get; set; }
         public double AngularCoverage { get; set; }     // fraction of the 360 whole degrees that hold a pixel of the stroke
+        public double ShadeFrom { get; set; } = 0.0;    // its pixels have a shade (NumericHelpers.Shade) from this ...
+        public double ShadeTo { get; set; } = 256.0;    // ... to below this: all shades, unless the hue holds two lines
     }
 
     /// <summary>

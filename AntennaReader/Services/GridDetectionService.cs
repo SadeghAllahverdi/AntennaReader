@@ -1014,7 +1014,7 @@ namespace AntennaReader.Services
         #region Helper Function (Colour Candidates)
         /// <summary>
         /// coloured strokes inside the plot disc, one per peak of the circular hue histogram, most pixels first
-        /// (port of calibrate.colour_candidates)
+        /// (port of calibrate.colour_candidates). not in the Python original: a hue that holds a bright and a dark line gives two strokes
         /// </summary>
         private static List<ColourStroke> ColourCandidates(Mat imageBgr, double cx, double cy, double r0, double lineWidth, double ax)
         {
@@ -1081,19 +1081,17 @@ namespace AntennaReader.Services
 
             // 4. one stroke per peak with enough pixels: mean colour, name of the mean hue, whole degrees covered
             double minPixels = Math.Max(0.5 * r0, 0.02 * coloured.Count);
-            foreach (int peak in peakOfBin.Where(p => p >= 0).Distinct().OrderBy(p => p))
+            void AddStroke(List<int> pixels, string shadeName, double shadeFrom, double shadeTo)
             {
                 long sumBlue = 0;
                 long sumGreen = 0;
                 long sumRed = 0;
                 double sumCos = 0.0;
                 double sumSin = 0.0;
-                int count = 0;
+                int count = pixels.Count;
                 HashSet<int> degrees = new HashSet<int>();
-                foreach (int index in coloured)
+                foreach (int index in pixels)
                 {
-                    if (peakOfBin[hsvValues[3 * index] / 5] != peak) continue;
-                    count++;
                     sumBlue += bgr[3 * index];
                     sumGreen += bgr[3 * index + 1];
                     sumRed += bgr[3 * index + 2];
@@ -1104,18 +1102,99 @@ namespace AntennaReader.Services
                     double azimuth = Math.Atan2(x - cx, cy - (y0 + index / width)) * (180.0 / Math.PI);
                     degrees.Add((int)((azimuth < 0) ? azimuth + 360.0 : azimuth));
                 }
-                if (count < minPixels) continue;
+                if (count < minPixels) return;
                 double meanHue = Math.Atan2(sumSin / count, sumCos / count) * (180.0 / Math.PI);
                 meanHue = ((meanHue < 0) ? meanHue + 360.0 : meanHue) / 2.0;
                 strokes.Add(new ColourStroke
                 {
-                    Name = HueNames.First(h => meanHue < h.Limit).Name,
+                    Name = shadeName + HueNames.First(h => meanHue < h.Limit).Name,
                     MeanRgb = new int[] { (int)Math.Round((double)sumRed / count), (int)Math.Round((double)sumGreen / count), (int)Math.Round((double)sumBlue / count) },
                     PixelCount = count,
                     AngularCoverage = degrees.Count / 360.0,
+                    ShadeFrom = shadeFrom,
+                    ShadeTo = shadeTo,
                 });
             }
+
+            // 5. a peak is one stroke, or two when its hue holds a bright and a dark line
+            int reach = Math.Max(2, (int)Math.Ceiling(lineWidth));
+            foreach (int peak in peakOfBin.Where(p => p >= 0).Distinct().OrderBy(p => p))
+            {
+                List<int> pixels = coloured.Where(index => peakOfBin[hsvValues[3 * index] / 5] == peak).ToList();
+                double[] shades = pixels.Select(index => NumericHelpers.Shade(bgr[3 * index], bgr[3 * index + 1], bgr[3 * index + 2])).ToArray();
+                double? limit = ShadeLimit(pixels, shades, width, box.Rows, minPixels, reach);
+                if (limit == null)
+                {
+                    AddStroke(pixels, string.Empty, 0.0, 256.0);
+                    continue;
+                }
+                AddStroke(pixels.Where((index, n) => shades[n] < limit).ToList(), "dark ", 0.0, limit.Value);
+                AddStroke(pixels.Where((index, n) => shades[n] >= limit).ToList(), string.Empty, limit.Value, 256.0);
+            }
             return strokes.OrderByDescending(s => s.PixelCount).ToList();
+        }
+        #endregion
+
+        #region Helper Function (Shade Limit)
+        /// <summary>
+        /// the shade that parts a bright and a dark line of the same hue, or null when the hue holds one line only. two lines: the
+        /// shades fall into two groups (Otsu's threshold) that lie well apart, both groups have enough pixels, and most pixels of
+        /// each group lie away from the other group. the darker pixels of a single line sit on it, where it crosses the grid.
+        /// pixels = indices into the box of the given width and height, shades = their shade
+        /// </summary>
+        private static double? ShadeLimit(List<int> pixels, double[] shades, int width, int height, double minPixels, int reach)
+        {
+            const double MinGap = 60.0;      // the mean shades of the two groups are at least this far apart
+            const double MinAwayShare = 0.5; // of each group, the share of pixels with no pixel of the other group within reach
+
+            // 1. the threshold between the two groups
+            byte[] levels = shades.Select(shade => (byte)Math.Min(shade, 255.0)).ToArray();
+            if (levels.Length == 0) return null;
+            using Mat column = new Mat(levels.Length, 1, MatType.CV_8UC1);
+            using Mat binary = new Mat();
+            Marshal.Copy(levels, 0, column.Data, levels.Length);
+            double limit = Cv2.Threshold(src: column, dst: binary, thresh: 0, maxval: 255, type: ThresholdTypes.Binary | ThresholdTypes.Otsu) + 1;
+
+            // 2. both groups large enough and well apart
+            List<int> dark = pixels.Where((index, n) => shades[n] < limit).ToList();
+            List<int> bright = pixels.Where((index, n) => shades[n] >= limit).ToList();
+            if (dark.Count < minPixels || bright.Count < minPixels) return null;
+            double gap = shades.Where(shade => shade >= limit).Average() - shades.Where(shade => shade < limit).Average();
+            if (gap < MinGap) return null;
+
+            // 3. two lines of their own, not one line and its darker pixels
+            bool isApart = AwayShare(dark, bright, width, height, reach) >= MinAwayShare && AwayShare(bright, dark, width, height, reach) >= MinAwayShare;
+            return isApart ? limit : null;
+        }
+        #endregion
+
+        #region Helper Function (Away Share)
+        /// <summary>
+        /// the share of the group's pixels that have no pixel of the other group within reach pixels (a square round the pixel)
+        /// </summary>
+        private static double AwayShare(List<int> group, List<int> other, int width, int height, int reach)
+        {
+            bool[] isOther = new bool[width * height];
+            foreach (int index in other)
+            {
+                isOther[index] = true;
+            }
+            int away = 0;
+            foreach (int index in group)
+            {
+                int x = index % width;
+                int y = index / width;
+                bool isNear = false;
+                for (int ny = Math.Max(0, y - reach); ny <= Math.Min(height - 1, y + reach) && !isNear; ny++)
+                {
+                    for (int nx = Math.Max(0, x - reach); nx <= Math.Min(width - 1, x + reach) && !isNear; nx++)
+                    {
+                        isNear = isOther[ny * width + nx];
+                    }
+                }
+                if (!isNear) away++;
+            }
+            return (double)away / group.Count;
         }
         #endregion
 
