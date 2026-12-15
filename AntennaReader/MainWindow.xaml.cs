@@ -37,6 +37,7 @@ namespace AntennaReader
         private bool _isOverlayHidden = false;        // the user hid the diagram lines with the eye button or the menu
         private bool _isSpaceHeld = false;            // the lines are hidden while Space is held
         private bool _isPenMode = false;              // a press on the plot draws a pen stroke instead of dragging
+        private const int MaxPictures = 20;           // the tray holds no more: each picture keeps its full image and, once traced, its cost map in memory
         #endregion
 
         #region Command Bindings
@@ -144,8 +145,7 @@ namespace AntennaReader
         /// </summary>
         private void OpenPictures(IEnumerable<string> filePaths)
         {
-            // 1. no more than the tray holds: each picture keeps its full image and, once traced, its cost map in memory
-            const int MaxPictures = 20;
+            // 1. no more than the tray holds
             List<string> notes = new List<string>();
             List<string> toOpen = filePaths.ToList();
             int room = MaxPictures - Tray.Pictures.Count;
@@ -196,7 +196,8 @@ namespace AntennaReader
 
         #region Helper Function -> New Picture
         /// <summary>
-        /// a picture with its own canvas, hidden until shown; an empty file path gives the blank picture
+        /// a picture with its own canvas, hidden until shown; an empty file path gives a picture without an image: the blank one, or
+        /// a saved antenna
         /// </summary>
         private TrayPicture NewPicture(string filePath, DrawingCanvasSetting setting)
         {
@@ -764,37 +765,47 @@ namespace AntennaReader
 
         #region Helper Function -> Import From Database
         /// <summary>
-        /// imports measurements from a given diagram into the drawing canvas
+        /// opens a saved antenna as its own picture of the tray: no image, a standard circle with the saved values, its name in the
+        /// name box. the picture on show and its curve stay as they are
         /// </summary>
         public void ImportDiagramById(int id)
         {
-            using (AppDbContext db = new AppDbContext())
-            {   // check if diagram exists
-                AntennaDiagram? diagram = db.AntennaDiagrams
-                    .Include(d => d.Measurements)
-                    .Include(d => d.InterpolatedMeasurements)
-                    .FirstOrDefault(d => d.Id == id);
-                // something has gon terribly wrong if this shows up :(
-                if (diagram == null)
-                {
-                    AppDialog.Tell(this, AppDialog.Kind.Error, "Import Failed", "Something went wrong. the chosen diagram is not found in database!");
-                    return;
-                }
-
-                Dictionary<int, double> measurements = new();
-                foreach (AntennaMeasurement m in diagram.Measurements)
-                {
-                    measurements[m.Angle] = m.DbValue;
-                }
-                // and its even worse with this one!
-                if (!drawingCanvas.SetMeasurements(measurements))
-                {
-                    AppDialog.Tell(this, AppDialog.Kind.Error, "Import Failed", "Error importing measurements from database.");
-                    return;
-                }
-
-                AntennaNameText.Text = $"loaded: {diagram.AntennaName}";
+            // 1. room in the tray
+            if (Tray.Pictures.Count >= MaxPictures)
+            {
+                Note.Show($"The tray holds {MaxPictures} pictures. Save and remove some first.", isWarning: true);
+                return;
             }
+
+            // 2. the saved antenna
+            AntennaDiagram? diagram;
+            using (AppDbContext db = new AppDbContext())
+            {
+                diagram = db.AntennaDiagrams.Include(d => d.Measurements).FirstOrDefault(d => d.Id == id);
+            }
+            // something has gon terribly wrong if this shows up :(
+            if (diagram == null)
+            {
+                AppDialog.Tell(this, AppDialog.Kind.Error, "Import Failed", "Something went wrong. the chosen diagram is not found in database!");
+                return;
+            }
+            Dictionary<int, double> measurements = new();
+            foreach (AntennaMeasurement m in diagram.Measurements)
+            {
+                measurements[m.Angle] = m.DbValue;
+            }
+
+            // 3. the tray first: when it appears, the view gets smaller
+            Tray.Visibility = Visibility.Visible;
+            UpdateLayout();
+
+            // 4. its picture, drawn in the view and marked as saved: it is what the database holds
+            TrayPicture picture = NewPicture(string.Empty, drawingCanvas.Setting.Clone());
+            picture.Name = AntennaNameService.Clean(diagram.AntennaName); // names saved before the name rules fit the name box
+            picture.Canvas.ShowSavedValues(measurements, CanvasHost.RenderSize);
+            picture.IsSaved = true;
+            Tray.Pictures.Add(picture);
+            ShowPicture(picture);
         }
         #endregion
 
@@ -848,7 +859,10 @@ namespace AntennaReader
             {
                 SetLocked(true);
             }
-            TraceCurve(false);
+            if (drawingCanvas.HasBackgroundImage) // a saved antenna has no image to trace
+            {
+                TraceCurve(false);
+            }
         }
         #endregion
 

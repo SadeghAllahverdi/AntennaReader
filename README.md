@@ -71,7 +71,7 @@ You can also open `AntennaReader.sln` in Visual Studio and run the `AntennaReade
 5. Correct the trace where needed: drag a point, or switch on the pen and draw where the curve goes. The curve follows the drawn line and stays that way; draw again to change it.
 6. If no grid is found, draw the ellipse by hand, lock it, and click the points on the curve.
 7. Save the diagram to the database with `Ctrl+Shift+S`.
-8. Open the database browser with `Ctrl+Shift+O` to search, import, edit, delete, or export diagrams.
+8. Open the database browser with `Ctrl+Shift+O` to search, import, edit, delete, or export diagrams. An imported antenna opens as its own card in the tray, on a standard circle without a picture; the picture you are working on stays as it is.
 
 ## Useful Shortcuts
 +

@@ -19,7 +19,7 @@ namespace AntennaReader
     {
         #region Attributes
         public DrawingCanvas Canvas { get; }
-        public string FilePath { get; }                     // empty for the blank picture shown before any image is opened
+        public string FilePath { get; }                     // empty for a picture without an image: the blank one before any is opened, or a saved antenna
         public BitmapImage? Thumbnail { get; }
         public GridCalibration? DetectedGrid { get; set; }  // the grid found on the image; null -> none found or not detected yet
         public GridCalibration? AppliedGrid { get; set; }   // the detected grid as Apply read it; null -> no detected scale applied

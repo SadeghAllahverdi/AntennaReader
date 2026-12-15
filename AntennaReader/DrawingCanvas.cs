@@ -1804,5 +1804,25 @@ namespace AntennaReader
             return true;
         }
         #endregion
+
+        #region Helper Function (Show Saved Values)
+        /// <summary>
+        /// a saved antenna, which has no picture: a standard circle in the middle of the view, locked, with the saved values on it.
+        /// for a new canvas: the values are what it starts with, so there is nothing to undo
+        /// </summary>
+        public void ShowSavedValues(Dictionary<int, double> angleDb, Size view)
+        {
+            const double CircleShare = 0.8; // diameter of the circle, of the smaller side of the view
+            double radius = CircleShare * Math.Min(view.Width, view.Height) / 2;
+            Point centre = new Point(view.Width / 2, view.Height / 2);
+            this._startPoint = new Point(centre.X - radius, centre.Y - radius);
+            this._endPoint = new Point(centre.X + radius, centre.Y + radius);
+            this._isLocked = true;
+            this.measurements = angleDb.ToDictionary(kv => kv.Key, kv => (kv.Value, new Point(0, 0)));
+            this._UpdateMeasurements(); // puts the values on the circle
+            this.MeasurementsChanged?.Invoke();
+            this.InvalidateVisual();
+        }
+        #endregion
     }
 }

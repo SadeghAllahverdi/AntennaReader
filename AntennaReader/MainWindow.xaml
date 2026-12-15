@@ -124,10 +124,6 @@
                         <Path Data="{StaticResource IconWarning}" Style="{StaticResource Icon}" Fill="{StaticResource WarningBrush}"/>
                     </Border>
                 </StackPanel>
-
-                <!-- the diagram loaded from the database takes the room that is left -->
-                <TextBlock x:Name="AntennaNameText" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="12,0,8,0"
-                           FontWeight="Bold" TextTrimming="CharacterEllipsis" Text="No antenna loaded"/>
             </DockPanel>
         </Border>
 

@@ -58,6 +58,9 @@
                                 <RowDefinition Height="Auto"/>
                             </Grid.RowDefinitions>
                             <Image Source="{Binding Thumbnail}" Stretch="Uniform" Margin="4,4,4,0"/>
+                            <!-- no image: a saved antenna opened from the database -->
+                            <Path x:Name="SavedAntennaIcon" Data="{StaticResource IconDatabase}" Style="{StaticResource QuietIcon}"
+                                  HorizontalAlignment="Center" VerticalAlignment="Center" Visibility="Collapsed"/>
 
                             <!-- status sign, top left -->
                             <Border x:Name="Badge" Background="{StaticResource SurfaceBrush}" CornerRadius="10" Width="20" Height="20"
@@ -87,6 +90,9 @@
                             <Trigger SourceName="Face" Property="IsMouseOver" Value="True">
                                 <Setter TargetName="RemoveButton" Property="Visibility" Value="Visible"/>
                             </Trigger>
+                            <DataTrigger Binding="{Binding Thumbnail}" Value="{x:Null}">
+                                <Setter TargetName="SavedAntennaIcon" Property="Visibility" Value="Visible"/>
+                            </DataTrigger>
                             <DataTrigger Binding="{Binding IsNamed}" Value="False">
                                 <Setter TargetName="NameText" Property="FontStyle" Value="Italic"/>
                                 <Setter TargetName="NameText" Property="Foreground" Value="{StaticResource SubtleTextBrush}"/>
