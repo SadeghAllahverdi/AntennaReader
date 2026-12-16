@@ -17,7 +17,7 @@ AntennaReader is a Windows WPF application for digitizing antenna diagram images
 
 ## Features
 
-- Load antenna diagram images in PNG, JPG, or JPEG format.
+- Load antenna diagram images in PNG, JPG, or JPEG format, and pages of PDF files.
 - Draw, move, resize, lock, rotate, and zoom a diagram overlay.
 - Manually measure antenna values by clicking points on the locked diagram.
 - Detect the polar grid automatically (centre, rings, spokes) and trace the curve along the cheapest path on a cost map.
