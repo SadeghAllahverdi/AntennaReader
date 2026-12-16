@@ -1,0 +1,60 @@
+﻿<UserControl x:Class="AntennaReader.ValueList"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             Width="112" HorizontalAlignment="Right" Margin="10">
+
+    <!-- a card floating on the right of the canvas: a table of 36 rows from toolbar to tray, angle | dB.
+         the shadow is on its own layer, so that the text stays sharp -->
+    <Grid>
+        <Border Background="{StaticResource SurfaceBrush}" CornerRadius="4">
+            <Border.Effect>
+                <DropShadowEffect BlurRadius="12" ShadowDepth="2" Opacity="0.2"/>
+            </Border.Effect>
+        </Border>
+        <Border BorderBrush="{StaticResource StrokeBrush}" BorderThickness="1" CornerRadius="4">
+            <DockPanel>
+                <Border DockPanel.Dock="Top" Height="24" BorderBrush="{StaticResource StrokeBrush}" BorderThickness="0,0,0,1">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="44"/>
+                            <ColumnDefinition Width="*"/>
+                        </Grid.ColumnDefinitions>
+                        <TextBlock Text="°" FontWeight="SemiBold" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        <TextBlock Grid.Column="1" Text="dB" FontWeight="SemiBold" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,10,0"/>
+                    </Grid>
+                </Border>
+
+                <ItemsControl x:Name="Rows" FontSize="12">
+                    <ItemsControl.ItemsPanel>
+                        <ItemsPanelTemplate>
+                            <UniformGrid Columns="1"/>
+                        </ItemsPanelTemplate>
+                    </ItemsControl.ItemsPanel>
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate>
+                            <Border BorderBrush="{StaticResource DividerBrush}" BorderThickness="0,0,0,1">
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="44"/>
+                                        <ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
+                                    <Border BorderBrush="{StaticResource DividerBrush}" BorderThickness="0,0,1,0">
+                                        <TextBlock Text="{Binding Angle}" Foreground="{StaticResource SubtleTextBrush}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                    </Border>
+                                    <TextBlock x:Name="ValueText" Grid.Column="1" Text="{Binding Value}" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,10,0"/>
+                                </Grid>
+                            </Border>
+                            <!-- in a place the check doubts: orange, like its arcs on the canvas -->
+                            <DataTemplate.Triggers>
+                                <DataTrigger Binding="{Binding IsDoubtful}" Value="True">
+                                    <Setter TargetName="ValueText" Property="Foreground" Value="{StaticResource WarningBrush}"/>
+                                    <Setter TargetName="ValueText" Property="FontWeight" Value="SemiBold"/>
+                                </DataTrigger>
+                            </DataTemplate.Triggers>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+            </DockPanel>
+        </Border>
+    </Grid>
+</UserControl>

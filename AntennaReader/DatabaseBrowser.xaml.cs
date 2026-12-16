@@ -32,6 +32,31 @@ namespace AntennaReader
         {
             InitializeComponent();
             LoadDiagrams();
+            UpdateButtons();
+        }
+        #endregion
+
+        #region Selection Changed -> Diagram List
+        private void DiagramList_SelectionChanged(object sender, SelectionChangedEventArgs e)
+        {
+            UpdateButtons();
+        }
+        #endregion
+
+        #region Helper Function (Update Buttons)
+        /// <summary>
+        /// a button works only with what it needs selected: import and edit exactly one diagram, the others at least one
+        /// </summary>
+        private void UpdateButtons()
+        {
+            int count = DiagramList.SelectedItems.Count;
+            DeleteButton.IsEnabled = count > 0;
+            ClearButton.IsEnabled = count > 0;
+            ExportCsvButton.IsEnabled = count > 0;
+            ExportPatButton.IsEnabled = count > 0;
+            ImportButton.IsEnabled = count == 1;
+            ImportMenuItem.IsEnabled = count == 1;
+            EditMenuItem.IsEnabled = count == 1;
         }
         #endregion
 
@@ -123,6 +148,101 @@ namespace AntennaReader
         }
         #endregion
 
+        #region Function (Load Stored Values)
+        /// <summary>
+        /// the 360 values (angle 0..359) stored at save time, or null if the diagram is incomplete
+        /// (fewer than 2 measured points, or an angle missing) -> such a diagram is not exported.
+        /// </summary>
+        private static double[]? LoadStoredValues(AppDbContext db, int diagramId)
+        {
+            AntennaDiagram result = db.AntennaDiagrams
+                .Include(d => d.Measurements)
+                .Include(d => d.InterpolatedMeasurements)
+                .First(d => d.Id == diagramId);
+
+            if (result.Measurements.Count < 2) return null;
+            double[] dbValues = new double[360];
+            bool[] found = new bool[360];
+            foreach (AntennaInterpolatedMeasurement m in result.InterpolatedMeasurements)
+            {
+                if (m.Angle < 0 || m.Angle > 359 || double.IsNaN(m.DbValue) || double.IsInfinity(m.DbValue)) continue;
+                dbValues[m.Angle] = m.DbValue;
+                found[m.Angle] = true;
+            }
+            return found.All(f => f) ? dbValues : null;
+        }
+        #endregion
+
+        #region Function (Build PAT Text)
+        /// <summary>
+        /// CHIRplus PAT text: 'name', gain, 2 -> 360 rows "angle, attenuation" -> 999. CRLF line ends, ASCII only.
+        /// the strongest value is moved to 0.000 (attenuation relative to the peak). gain is not stored -> 0.0.
+        /// </summary>
+        private static string BuildPatText(string antennaName, double[] dbValues, int precision)
+        {
+            // 1. name: only A-Z a-z 0-9 _ -, umlauts written out, at most 20 characters
+            StringBuilder name = new StringBuilder();
+            foreach (char c in antennaName ?? string.Empty)
+            {
+                switch (c)
+                {
+                    case 'ä': name.Append("ae"); break;
+                    case 'ö': name.Append("oe"); break;
+                    case 'ü': name.Append("ue"); break;
+                    case 'Ä': name.Append("Ae"); break;
+                    case 'Ö': name.Append("Oe"); break;
+                    case 'Ü': name.Append("Ue"); break;
+                    case 'ß': name.Append("ss"); break;
+                    case ' ': name.Append('_'); break;
+                    default:
+                        if (char.IsAsciiLetterOrDigit(c) || c == '_' || c == '-') name.Append(c);
+                        break;
+                }
+            }
+            string safeName = (name.Length == 0) ? "Antenna_Pattern" : name.ToString(0, Math.Min(20, name.Length));
+
+            // 2. peak normalisation -> strongest value reads 0.000, nothing negative (no "-0.000")
+            double peak = dbValues.Min();
+
+            // 3. header, 360 rows, terminator
+            StringBuilder pat = new StringBuilder();
+            pat.Append($"'{safeName}', 0.0, 2\r\n");
+            for (int angle = 0; angle < 360; angle++)
+            {
+                double dbValue = Math.Max(0.0, dbValues[angle] - peak);
+                pat.Append(angle.ToString(System.Globalization.CultureInfo.InvariantCulture));
+                pat.Append(", ");
+                pat.Append(dbValue.ToString($"F{precision}", System.Globalization.CultureInfo.InvariantCulture));
+                pat.Append("\r\n");
+            }
+            pat.Append("999\r\n");
+            return pat.ToString();
+        }
+        #endregion
+
+        #region Function (CSV Field)
+        /// <summary>
+        /// quotes a CSV field that contains a comma or a quote, so a name like "Garz, Nord" stays one column
+        /// </summary>
+        private static string CsvField(string? value)
+        {
+            if (string.IsNullOrEmpty(value)) return string.Empty;
+            if (!value.Contains(',') && !value.Contains('"')) return value;
+            return "\"" + value.Replace("\"", "\"\"") + "\"";
+        }
+        #endregion
+
+        #region Function (Skipped Text)
+        /// <summary>
+        /// message line listing diagrams that were not exported because they are incomplete
+        /// </summary>
+        private static string SkippedText(List<string> skipped)
+        {
+            if (skipped.Count == 0) return string.Empty;
+            return $"\nNot exported ({skipped.Count}), not all 360 angles have a value: {string.Join(", ", skipped)}";
+        }
+        #endregion
+
         #region Text Changed -> Search Bar
         /// <summary>
         /// refreshes the diagram list based on search bar input
@@ -140,25 +260,17 @@ namespace AntennaReader
         private void Delete_Click(object sender, RoutedEventArgs e)
         {
             List<AntennaDiagram> selectedDiagrams = GetSelectedDiagrams(); // get selected diagrams
-            // check if list is empty
-            if (!selectedDiagrams.Any())
-            {
-                MessageBox.Show(
-                    messageBoxText:"Please select at least one diagram to delete", 
-                    caption:"No Selection", 
-                    button:MessageBoxButton.OK, 
-                    icon:MessageBoxImage.Exclamation);
-                return;
-            }
+            // check if list is empty (the button is off then)
+            if (!selectedDiagrams.Any()) return;
 
             // warn user -> confirm deletion
-            MessageBoxResult confirm = MessageBox.Show(
-                messageBoxText:$"Deleting {selectedDiagrams.Count} antenna diagrams from SQLite database? \nThis can not be undone!", 
-                caption:"Confirm Deletion", 
-                button:MessageBoxButton.YesNo, 
-                icon:MessageBoxImage.Warning,
-                defaultResult: MessageBoxResult.No);
-            if (confirm != MessageBoxResult.Yes) return;
+            bool confirmed = AppDialog.Ask(
+                owner: this,
+                caption: "Delete Diagrams",
+                message: $"Delete {selectedDiagrams.Count} antenna diagram(s) from the database? This cannot be undone.",
+                confirmText: "Delete",
+                isDanger: true);
+            if (!confirmed) return;
 
             try
             {
@@ -175,20 +287,11 @@ namespace AntennaReader
                     db.SaveChanges();
                 }
                 LoadDiagrams(); // refresh diagram list
-                MessageBox.Show(
-                    messageBoxText:$"Deleted {selectedDiagrams.Count} diagram(s) from database.", 
-                    caption:"Success", 
-                    button:MessageBoxButton.OK, 
-                    icon:MessageBoxImage.Information);
+                Note.Show($"Deleted {selectedDiagrams.Count} diagram(s) from the database.");
             }
             catch (Exception ex)
             {
-                MessageBox.Show(
-                    messageBoxText:$"Failed to delete diagram(s): {ex.Message}", 
-                    caption:"Error", 
-                    button:MessageBoxButton.OK, 
-                    icon:MessageBoxImage.Error);
-                return;
+                AppDialog.Tell(this, AppDialog.Kind.Error, "Delete Failed", $"Failed to delete diagram(s): {ex.Message}");
             }
         }
         #endregion
@@ -196,18 +299,8 @@ namespace AntennaReader
         #region Click -> Edit Antenna Metadata
         private void Edit_Click(object sender, RoutedEventArgs e)
         {
-            if (DiagramList.SelectedItems.Count != 1)
-            {
-                MessageBox.Show(
-                    messageBoxText: "Please select exactly one antenna diagram to edit its metadata.",
-                    caption: "Multiple Selection",
-                    button: MessageBoxButton.OK,
-                    icon: MessageBoxImage.Warning);
-                return;
-            }
-
-            AntennaDiagram? selectedDiagram = DiagramList.SelectedItem as AntennaDiagram;
-            if (selectedDiagram == null) return;
+            // exactly one diagram (the menu item is off otherwise)
+            if (DiagramList.SelectedItems.Count != 1 || DiagramList.SelectedItem is not AntennaDiagram selectedDiagram) return;
 
             SaveDialog dlg = new SaveDialog(
                 selectedDiagram.AntennaName,
@@ -229,11 +322,7 @@ namespace AntennaReader
 
                     if (nameConflict)
                     {
-                        MessageBox.Show(
-                            messageBoxText:$"Another antenna with the name '{dlg.antennaName}' already exists. Choose a different name.",
-                            caption:"Name Conflict",
-                            button:MessageBoxButton.OK,
-                            icon:MessageBoxImage.Warning);
+                        AppDialog.Tell(this, AppDialog.Kind.Warning, "Name Conflict", $"Another antenna with the name '{dlg.antennaName}' already exists. Choose a different name.");
                         return;
                     }
 
@@ -250,19 +339,11 @@ namespace AntennaReader
                 }
 
                 LoadDiagrams();
-                MessageBox.Show(
-                    messageBoxText:$"Antenna '{dlg.antennaName}' updated.",
-                    caption:"Success", 
-                    button:MessageBoxButton.OK, 
-                    icon:MessageBoxImage.Information);
+                Note.Show($"Antenna '{dlg.antennaName}' updated.");
             }
             catch (Exception ex)
             {
-                MessageBox.Show(
-                    messageBoxText:$"Failed to update diagram: {ex.Message}",
-                    caption: "Error",
-                    button: MessageBoxButton.OK,
-                    icon: MessageBoxImage.Error);   
+                AppDialog.Tell(this, AppDialog.Kind.Error, "Update Failed", $"Failed to update diagram: {ex.Message}");
             }
         }
         #endregion
@@ -285,29 +366,21 @@ namespace AntennaReader
         private void ExportCSV_Click(object sender, RoutedEventArgs e)
         {
             List<AntennaDiagram> selectedDiagrams = GetSelectedDiagrams();
-            if (!selectedDiagrams.Any())
-            {
-                MessageBox.Show(
-                    messageBoxText:"Please select at least one diagram to export", 
-                    caption:"No selection", 
-                    button:MessageBoxButton.OK, 
-                    icon:MessageBoxImage.Exclamation);
-                return;
-            }
+            if (!selectedDiagrams.Any()) return; // the button is off then
 
-            // pull active setting from the main window
-            DrawingCanvasSetting activeSetting = new DrawingCanvasSetting();
+            // pull export precision from the main window
             int csvPrecision = 3;
             if (this.Owner is MainWindow main)
             {
-                activeSetting = main.drawingCanvas.Setting;
-                csvPrecision = activeSetting.CsvExportPrecision;
+                csvPrecision = main.drawingCanvas.Setting.CsvExportPrecision;
             }
 
             string filePath = System.IO.Path.Combine(AppPaths.ExportFolder, "AntennaDiagrams.csv");
 
             try
             {
+                List<string> skipped = new List<string>();
+                int exported = 0;
                 using (AppDbContext db = new AppDbContext())
                 using (StreamWriter writer = new StreamWriter(filePath))
                 {
@@ -319,46 +392,32 @@ namespace AntennaReader
                     }
                     writer.WriteLine(string.Join(",", header));
 
-                    // rows
+                    // rows: the 360 values stored at save time (what the user saw), never re-interpolated
                     foreach (AntennaDiagram diagram in selectedDiagrams)
                     {
-                        AntennaDiagram result = db.AntennaDiagrams
-                            .Include(d => d.Measurements)
-                            .First(d => d.Id == diagram.Id);
+                        double[]? dbValues = LoadStoredValues(db, diagram.Id);
+                        if (dbValues == null)
+                        {
+                            skipped.Add(diagram.AntennaName);
+                            continue;
+                        }
 
-                        Dictionary<int, double> raw = result.Measurements
-                            .ToDictionary(m => m.Angle, m => m.DbValue);
-
-                        Dictionary<int, double> dense = Interpolator.Interpolate(
-                            raw,
-                            InterpolationMode.Monotone,
-                            activeSetting
-                        );
-
-                        List<string> row = new List<string> { result.AntennaName ?? string.Empty };
+                        List<string> row = new List<string> { CsvField(diagram.AntennaName) };
                         for (int angle = 0; angle < 360; angle++)
                         {
-                            double dbValue = dense.TryGetValue(angle, out double v) ? v : 0.0;
-                            row.Add(dbValue.ToString($"F{csvPrecision}", System.Globalization.CultureInfo.InvariantCulture));
+                            row.Add(dbValues[angle].ToString($"F{csvPrecision}", System.Globalization.CultureInfo.InvariantCulture));
                         }
                         writer.WriteLine(string.Join(",", row));
+                        exported++;
                     }
                 }
 
-                MessageBox.Show(
-                    messageBoxText:$"Exported {selectedDiagrams.Count} diagram(s) to CSV \n{AppPaths.ExportFolder}",
-                    caption:"Success", 
-                    button:MessageBoxButton.OK, 
-                    icon:MessageBoxImage.Information);
+                Note.Show($"Exported {exported} diagram(s) to CSV." + SkippedText(skipped), isWarning: skipped.Count > 0);
                 OpenExportFolder();
             }
             catch (Exception ex)
             {
-                MessageBox.Show(
-                    messageBoxText: $"Failed to export diagram(s) to CSV: {ex.Message}", 
-                    caption:"Error", 
-                    button:MessageBoxButton.OK, 
-                    icon:MessageBoxImage.Error);
+                AppDialog.Tell(this, AppDialog.Kind.Error, "Export Failed", $"Failed to export diagram(s) to CSV: {ex.Message}");
             }
         }
         #endregion
@@ -370,74 +429,44 @@ namespace AntennaReader
         private void ExportPAT_Click(object sender, RoutedEventArgs e)
         {
             List<AntennaDiagram> selectedDiagrams = GetSelectedDiagrams();
-            if (!selectedDiagrams.Any())
-            {
-                MessageBox.Show(
-                    messageBoxText:"Please select at least one diagram to export.", 
-                    caption:"No selection", 
-                    button:MessageBoxButton.OK, 
-                    icon:MessageBoxImage.Exclamation);
-                return;
-            }
+            if (!selectedDiagrams.Any()) return; // the button is off then
 
-            // pull active setting from the main window
-            DrawingCanvasSetting activeSetting = new DrawingCanvasSetting();
+            // pull export precision from the main window
             int patPrecision = 3;
             if (this.Owner is MainWindow main)
             {
-                activeSetting = main.drawingCanvas.Setting;
-                patPrecision = activeSetting.PATExportPrecision;
+                patPrecision = main.drawingCanvas.Setting.PATExportPrecision;
             }
 
             try
             {
+                List<string> skipped = new List<string>();
+                int exported = 0;
                 using (AppDbContext db = new AppDbContext())
                 {
                     foreach (AntennaDiagram diagram in selectedDiagrams)
                     {
-                        AntennaDiagram result = db.AntennaDiagrams
-                            .Include(d => d.Measurements)
-                            .First(d => d.Id == diagram.Id);
-
-                        Dictionary<int, double> raw = result.Measurements
-                            .ToDictionary(m => m.Angle, m => m.DbValue);
-
-                        Dictionary<int, double> dense = Interpolator.Interpolate(
-                            raw,
-                            InterpolationMode.Monotone,
-                            activeSetting
-                        );
-
-                        string filename = SafeFileName(result.AntennaName);
-                        string filePath = System.IO.Path.Combine(AppPaths.ExportFolder, $"{filename}.PAT");
-
-                        using (StreamWriter writer = new StreamWriter(filePath))
+                        // the 360 values stored at save time (what the user saw), never re-interpolated
+                        double[]? dbValues = LoadStoredValues(db, diagram.Id);
+                        if (dbValues == null)
                         {
-                            writer.WriteLine("'', 0, 2");
-                            for (int angle = 0; angle < 360; angle++)
-                            {
-                                double dbValue = dense.TryGetValue(angle, out double v) ? v : 0.0;
-                                writer.WriteLine($" {angle}, {dbValue.ToString($"F{patPrecision}", System.Globalization.CultureInfo.InvariantCulture)}");
-                            }
-                            writer.WriteLine("999");
+                            skipped.Add(diagram.AntennaName);
+                            continue;
                         }
+
+                        string filename = SafeFileName(diagram.AntennaName);
+                        string filePath = System.IO.Path.Combine(AppPaths.ExportFolder, $"{filename}.PAT");
+                        File.WriteAllText(filePath, BuildPatText(diagram.AntennaName, dbValues, patPrecision), Encoding.ASCII);
+                        exported++;
                     }
                 }
 
-                MessageBox.Show(
-                    messageBoxText:$"Exported {selectedDiagrams.Count} PAT file(s) to \n{AppPaths.ExportFolder}", 
-                    caption:"Success", 
-                    button:MessageBoxButton.OK, 
-                    icon:MessageBoxImage.Information);
+                Note.Show($"Exported {exported} PAT file(s)." + SkippedText(skipped), isWarning: skipped.Count > 0);
                 OpenExportFolder();
             }
             catch (Exception ex)
             {
-                MessageBox.Show(
-                    messageBoxText:$"Failed to export PAT files: {ex.Message}", 
-                    caption:"Error", 
-                    button:MessageBoxButton.OK, 
-                    icon:MessageBoxImage.Error);
+                AppDialog.Tell(this, AppDialog.Kind.Error, "Export Failed", $"Failed to export PAT files: {ex.Message}");
             }
         }
         #endregion
@@ -448,28 +477,8 @@ namespace AntennaReader
         ///</summary>
         private void Import_Click(object sender, RoutedEventArgs e)
         {
-            // check that only one is selected
-            if (DiagramList.SelectedItems.Count != 1)
-            {
-                MessageBox.Show(
-                    messageBoxText:"Please select exactly one antenna diagram to import.", 
-                    caption:"Multiple Selection", 
-                    button:MessageBoxButton.OK, 
-                    icon:MessageBoxImage.Warning);
-                return;
-            }
-
-            AntennaDiagram? selectedDiagram = DiagramList.SelectedItem as AntennaDiagram;
-
-            if (selectedDiagram == null)
-            {
-                MessageBox.Show(
-                    messageBoxText:"Please select a diagram to import.", 
-                    caption:"No Selection", 
-                    button:MessageBoxButton.OK, 
-                    icon:MessageBoxImage.Information);
-                return;
-            }
+            // exactly one diagram (the button is off otherwise)
+            if (DiagramList.SelectedItems.Count != 1 || DiagramList.SelectedItem is not AntennaDiagram selectedDiagram) return;
 
             if (this.Owner is MainWindow main)
             {

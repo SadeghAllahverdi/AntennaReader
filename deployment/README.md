@@ -40,7 +40,7 @@ deployment\out\
     app\AntennaReader.exe                 the application (plus its .pdb)
     Install-AntennaReader.ps1
     Uninstall-AntennaReader.ps1
-  AntennaReader-1.1.3-WorkspaceONE.zip    upload this
+  AntennaReader-1.2.0-WorkspaceONE.zip    upload this
 ```
 
 The last lines of the build output print the zip's path and the SHA256 of `AntennaReader.exe`.
@@ -50,7 +50,7 @@ yourself, so SmartScreen does not block it.
 
 ## Releasing a new version
 
-1. Change `<Version>` at the top of `WorkspaceONE.pubxml` (for example `1.1.4`), same as the git tag.
+1. Change `<Version>` in `AntennaReader\AntennaReader.csproj` (for example `1.2.1`), same as the git tag.
 2. Publish as above.
 3. In Workspace ONE, add the new zip as a **new version of the existing app**. The commands stay the same;
    update the version in the detection rule.
@@ -65,7 +65,7 @@ download zip when you push a `v*` tag.
 | Install command | `powershell.exe -ExecutionPolicy Bypass -NoProfile -File .\Install-AntennaReader.ps1` |
 | Uninstall command | `powershell.exe -ExecutionPolicy Bypass -NoProfile -File .\Uninstall-AntennaReader.ps1` |
 | Install context | Device (runs as SYSTEM) |
-| Detection | File exists: `C:\Program Files\UPLINK\AntennaReader\AntennaReader.exe`, version `1.1.3.0` |
+| Detection | File exists: `C:\Program Files\UPLINK\AntennaReader\AntennaReader.exe`, version `1.2.0.0` |
 | Privilege elevation rule | **None needed.** The app runs as the normal user |
 
 The zip has no folder at its root, so the commands have no path prefix. If the zip is ever rebuilt with a

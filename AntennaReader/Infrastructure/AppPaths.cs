@@ -45,6 +45,16 @@ namespace AntennaReader.Infrastructure
             "Debug"
         );
 
+        public static string PageFolder => System.IO.Path.Combine( // pictures of opened PDF pages, cleared at every start
+            BaseFolder,
+            "Pages"
+        );
+
+        public static string SettingsPath => System.IO.Path.Combine(
+            BaseFolder,
+            "settings.json"
+        );
+
 
         public static void EnsureFolderExists ()
         {

@@ -24,6 +24,29 @@ namespace AntennaReader
         {
             InitializeComponent();
             LoadPreferenceListFromDatabase();
+            UpdateButtons();
+        }
+        #endregion
+
+        #region Selection Changed -> Preference List
+        private void PreferenceList_SelectionChanged(object sender, SelectionChangedEventArgs e)
+        {
+            UpdateButtons();
+        }
+        #endregion
+
+        #region Helper -> Update Buttons
+        /// <summary>
+        /// every button and menu item works on the selected preference: off while none is selected
+        /// </summary>
+        private void UpdateButtons()
+        {
+            bool isSelected = GetSelectedPreference() != null;
+            ApplyButton.IsEnabled = isSelected;
+            EditButton.IsEnabled = isSelected;
+            RenameButton.IsEnabled = isSelected;
+            DeleteButton.IsEnabled = isSelected;
+            PreferenceMenu.IsEnabled = isSelected;
         }
         #endregion
 
@@ -47,11 +70,7 @@ namespace AntennaReader
             }
             catch (Exception ex)
             {
-                MessageBox.Show(
-                    messageBoxText: $"Failed to load preferences: {ex.Message}",
-                    caption: "Error",
-                    button: MessageBoxButton.OK,
-                    icon: MessageBoxImage.Error);
+                AppDialog.Tell(this, AppDialog.Kind.Error, "Loading Failed", $"Failed to load preferences: {ex.Message}");
             }
         }
         #endregion
@@ -99,15 +118,7 @@ namespace AntennaReader
         private void Apply_Click(object sender, RoutedEventArgs e)
         {
             DrawingCanvasSetting? selectedPreference = GetSelectedPreference();
-            if (selectedPreference == null)
-            {
-                MessageBox.Show(
-                    messageBoxText: "Select a preference first.",
-                    caption: "No Selection",
-                    button: MessageBoxButton.OK,
-                    icon: MessageBoxImage.Exclamation);
-                return;
-            }
+            if (selectedPreference == null) return; // the button is off then
 
             if (this.Owner is MainWindow mainWindow)
             {
@@ -125,15 +136,7 @@ namespace AntennaReader
         private void Edit_Click(object sender, RoutedEventArgs e)
         {
             DrawingCanvasSetting? selectedPreference = GetSelectedPreference();
-            if (selectedPreference == null)
-            {
-                MessageBox.Show(
-                    messageBoxText: "Select a preference first.",
-                    caption: "No Selection",
-                    button: MessageBoxButton.OK,
-                    icon: MessageBoxImage.Exclamation);
-                return;
-            }
+            if (selectedPreference == null) return; // the button is off then
 
             SettingsWindow settingsWindow = new SettingsWindow(selectedPreference.Clone());
             settingsWindow.Owner = this;
@@ -157,7 +160,7 @@ namespace AntennaReader
             }
             catch (Exception ex)
             {
-                MessageBox.Show($"Failed to save preference: {ex.Message}", "Error", MessageBoxButton.OK, MessageBoxImage.Error);
+                AppDialog.Tell(this, AppDialog.Kind.Error, "Saving Failed", $"Failed to save preference: {ex.Message}");
             }
         }
         #endregion
@@ -169,11 +172,7 @@ namespace AntennaReader
         private void Rename_Click(object sender, RoutedEventArgs e)
         {
             DrawingCanvasSetting? selectedPreference = GetSelectedPreference();
-            if (selectedPreference == null)
-            {
-                MessageBox.Show("Select a preference first.", "No Selection", MessageBoxButton.OK, MessageBoxImage.Exclamation);
-                return;
-            }
+            if (selectedPreference == null) return; // the button is off then
 
             SettingNameInputDialog nameDialog = new SettingNameInputDialog();
             nameDialog.Owner = this;
@@ -199,7 +198,7 @@ namespace AntennaReader
             }
             catch (Exception ex)
             {
-                MessageBox.Show($"Failed to rename: {ex.Message}", "Error", MessageBoxButton.OK, MessageBoxImage.Error);
+                AppDialog.Tell(this, AppDialog.Kind.Error, "Rename Failed", $"Failed to rename: {ex.Message}");
             }
         }
         #endregion
@@ -211,18 +210,15 @@ namespace AntennaReader
         private void Delete_Click(object sender, RoutedEventArgs e)
         {
             DrawingCanvasSetting? selectedPreference = GetSelectedPreference();
-            if (selectedPreference == null)
-            {
-                MessageBox.Show("Select a preference first.", "No Selection", MessageBoxButton.OK, MessageBoxImage.Exclamation);
-                return;
-            }
+            if (selectedPreference == null) return; // the button is off then
 
-            MessageBoxResult confirmation = MessageBox.Show(
-                $"Delete preference '{selectedPreference.Name}'? This cannot be undone.",
-                "Confirm Delete",
-                MessageBoxButton.YesNo,
-                MessageBoxImage.Warning);
-            if (confirmation != MessageBoxResult.Yes) return;
+            bool confirmed = AppDialog.Ask(
+                owner: this,
+                caption: "Delete Preference",
+                message: $"Delete preference '{selectedPreference.Name}'? This cannot be undone.",
+                confirmText: "Delete",
+                isDanger: true);
+            if (!confirmed) return;
 
             try
             {
@@ -234,7 +230,7 @@ namespace AntennaReader
             }
             catch (Exception ex)
             {
-                MessageBox.Show($"Failed to delete: {ex.Message}", "Error", MessageBoxButton.OK, MessageBoxImage.Error);
+                AppDialog.Tell(this, AppDialog.Kind.Error, "Delete Failed", $"Failed to delete: {ex.Message}");
             }
         }
         #endregion
