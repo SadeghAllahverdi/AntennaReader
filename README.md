@@ -3,10 +3,16 @@
 AntennaReader is a Windows WPF application for digitizing antenna diagram images. It lets you load a diagram image, align a measurement ellipse over it, manually or automatically extract dB values by angle, save diagrams to a local SQLite database, and export the results for downstream tools.
 
 <p align="center">
-  <img src="./docs/demo.gif" alt="AntennaReader demo" width="85%">
+  <img src="./docs/demo-picture.gif" alt="A picture becomes values" width="85%">
 </p>
 <p align="center">
-  <em>Demo of the AntennaReader workflow.</em>
+  <em>A picture becomes values: the grid is found, the curve is traced, and the pen repairs a worn spot.</em>
+</p>
+<p align="center">
+  <img src="./docs/demo-pdf.gif" alt="Two curves from one PDF page" width="85%">
+</p>
+<p align="center">
+  <em>A PDF page with two curves: trace one, duplicate the card, trace the other.</em>
 </p>
 
 ## Features
